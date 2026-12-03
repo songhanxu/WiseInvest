@@ -118,7 +118,7 @@ fi
 wait_for_health http://127.0.0.1/health
 wait_for_https
 site_html="$(curl -fsS --noproxy '*' --resolve "$DOMAIN:443:127.0.0.1" --connect-timeout 2 --max-time 10 "https://$DOMAIN/")"
-[[ "$site_html" == *'<title>慧投 WiseInvest</title>'* ]] || fail "HTTPS 首页未返回慧投前端：https://$DOMAIN/"
+[[ "$site_html" == *'<title>个人工具助手 · Hanxu Song</title>'* ]] || fail "HTTPS 首页未返回个人工具助手：https://$DOMAIN/"
 
 "${COMPOSE[@]}" ps backend nginx
-printf '\n部署成功：慧投网站 https://%s/，API https://%s/api/v1/\n' "$DOMAIN" "$DOMAIN"
+printf '\n部署成功：个人工具助手 https://%s/，慧投 API https://%s/api/v1/\n' "$DOMAIN" "$DOMAIN"

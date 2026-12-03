@@ -192,8 +192,8 @@ $COMPOSE_CMD "${COMPOSE_ARGS[@]}" exec -T nginx nginx -t
 wait_for_health http://127.0.0.1/health
 wait_for_https
 site_html="$(curl -fsS --noproxy '*' --resolve "$DOMAIN:443:127.0.0.1" --connect-timeout 2 --max-time 10 "https://$DOMAIN/")"
-if [[ "$site_html" != *'<title>慧投 WiseInvest</title>'* ]]; then
-    echo -e "${RED}❌ HTTPS 首页未返回慧投前端${NC}" >&2
+if [[ "$site_html" != *'<title>个人工具助手 · Hanxu Song</title>'* ]]; then
+    echo -e "${RED}❌ HTTPS 首页未返回个人工具助手${NC}" >&2
     exit 1
 fi
 

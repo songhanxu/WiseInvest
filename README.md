@@ -152,8 +152,8 @@ WiseInvest/
 │   │       └── search/      # DeepSeek 搜索与备用搜索源
 │   └── .env.example
 ├── ios/WiseInvest/          # SwiftUI iOS 客户端
-├── frontend/                # 慧投网页端，由 Nginx 镜像构建并提供
-├── personal-assistant-demo/ # 保留的独立演示站源码，不参与部署
+├── frontend/                # 慧投网页端源码，保留独立开发入口
+├── personal-assistant-demo/ # 域名首页：清单、专注计时与随手记
 ├── nginx/                   # 网页与 API 的虚拟主机配置
 ├── start.sh                 # 一键启动脚本
 └── README.md
@@ -161,9 +161,11 @@ WiseInvest/
 
 ## 网站部署
 
-`hanxusong.asia` 的 HTTPS 首页提供慧投网页，`/api/` 和 `/health` 转发到后端。前端随 `nginx` 镜像构建，生产环境默认同源请求 API。现有服务器拉取本分支后运行 `bash deploy-update.sh`；脚本兼容旧版 `docker-compose`，并验证 HTTPS 首页和 API 健康检查。部署需要服务器已有 `/home/ubuntu/ssl/hanxusong.asia_bundle.pem` 和 `/home/ubuntu/ssl/hanxusong.asia.key`，以及腾讯云安全组放行 TCP 80/443。
+`hanxusong.asia` 的 HTTPS 首页展示「个人工具助手」：清单、专注计时和随手记。静态文件通过只读目录挂载到 Nginx，页面不请求慧投 API。`/api/` 和 `/health` 仍转发到现有后端，域名 DNS 解析无需更改。
 
-`personal-assistant-demo/` 仍保留源码，但不再挂载到 Nginx，也不再占用域名。
+服务器拉取本分支后，执行 `bash deploy-site.sh` 即可只更新 Nginx 首页；兼容 Compose V2 与旧版 `docker-compose`，并避开旧版 `ContainerConfig` 重建问题。完整更新后端时仍使用 `bash deploy-update.sh`，它也会核对新的个人工具助手首页。
+
+沿用服务器现有 `/home/ubuntu/ssl/hanxusong.asia_bundle.pem` 和 `/home/ubuntu/ssl/hanxusong.asia.key` 证书文件，TCP 80/443 保持开放。慧投前端源码继续保留在 `frontend/`，当前不作为域名首页展示。
 
 ## 环境变量说明
 
