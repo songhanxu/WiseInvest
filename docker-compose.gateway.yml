@@ -1,0 +1,11 @@
+# Optional override to attach WiseInvest's shared nginx to app_gateway
+# so /wayfinder/ and /studypal/ can proxy to sibling containers.
+services:
+  nginx:
+    networks:
+      - default
+      - app_gateway
+
+networks:
+  app_gateway:
+    external: true
