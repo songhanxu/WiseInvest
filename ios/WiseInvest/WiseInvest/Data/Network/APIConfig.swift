@@ -10,11 +10,8 @@ enum APIConfig {
     static let localDeviceHost = "30.22.158.12"
     static let localPort = 8080
 
-    /// 公网模式：Cloudflare Tunnel 地址（手机随处可用）
-    /// 格式：https://<tunnel-id>.cfargotunnel.com
-    /// 创建方式见 WiseInvest/start-tunnel.sh
-    static let tunnelURL: String? = "http://119.91.58.30"
-  // 腾讯云服务器公网地址
+    /// 公网模式：生产 HTTPS 域名（手机随处可用）
+    static let tunnelURL: String? = "https://hanxusong.asia"
 
     // MARK: - 自动选择 URL（无需手动修改）
 

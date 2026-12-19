@@ -3,6 +3,7 @@ import SwiftUI
 struct GroupMessageBubble: View {
     let message: GroupChatMessage
     @State private var animationPhase = 0
+    @State private var animationTimer: Timer?
 
     var body: some View {
         if message.isFromUser {
@@ -106,7 +107,10 @@ struct GroupMessageBubble: View {
             }
         }
         .onAppear { startAnimation() }
-        .onDisappear { animationPhase = 0 }
+        .onDisappear {
+            stopAnimation()
+            animationPhase = 0
+        }
     }
 
     private func dotOpacity(for index: Int) -> Double {
@@ -115,13 +119,20 @@ struct GroupMessageBubble: View {
     }
 
     private func startAnimation() {
-        Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { timer in
+        stopAnimation()
+        animationTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { timer in
             if !message.isStreaming {
                 timer.invalidate()
+                animationTimer = nil
                 return
             }
             animationPhase = (animationPhase + 1) % 3
         }
+    }
+
+    private func stopAnimation() {
+        animationTimer?.invalidate()
+        animationTimer = nil
     }
 
     private var formattedTime: String {

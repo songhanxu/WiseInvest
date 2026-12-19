@@ -1,10 +1,51 @@
 import Foundation
 import Combine
+import Security
 
 /// Key names for persistent storage
 private enum StorageKey {
     static let token = "auth_token"
     static let user = "auth_user"
+    static let keychainService = "com.wiseinvest.auth"
+}
+
+private enum KeychainStore {
+    static func save(_ value: String, account: String) {
+        guard let data = value.data(using: .utf8) else { return }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: StorageKey.keychainService,
+            kSecAttrAccount as String: account,
+        ]
+        SecItemDelete(query as CFDictionary)
+        var attributes = query
+        attributes[kSecValueData as String] = data
+        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(attributes as CFDictionary, nil)
+    }
+
+    static func load(account: String) -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: StorageKey.keychainService,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status == errSecSuccess, let data = result as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func delete(account: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: StorageKey.keychainService,
+            kSecAttrAccount as String: account,
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
 }
 
 /// Global auth state — injected as an EnvironmentObject throughout the app
@@ -76,17 +117,25 @@ final class AuthState: ObservableObject {
         }.resume()
     }
 
-    // MARK: - Persistence (UserDefaults — use Keychain in production)
+    // MARK: - Persistence (Keychain for token, UserDefaults for non-sensitive profile)
 
     private func persistSession(token: String, user: User) {
-        UserDefaults.standard.set(token, forKey: StorageKey.token)
+        KeychainStore.save(token, account: StorageKey.token)
+        UserDefaults.standard.removeObject(forKey: StorageKey.token)
         if let data = try? JSONEncoder().encode(user) {
             UserDefaults.standard.set(data, forKey: StorageKey.user)
         }
     }
 
     private func restoreSession() {
-        guard let token = UserDefaults.standard.string(forKey: StorageKey.token),
+        var storedToken = KeychainStore.load(account: StorageKey.token)
+        // One-time transparent migration from legacy UserDefaults storage
+        if storedToken == nil, let legacyToken = UserDefaults.standard.string(forKey: StorageKey.token) {
+            KeychainStore.save(legacyToken, account: StorageKey.token)
+            UserDefaults.standard.removeObject(forKey: StorageKey.token)
+            storedToken = legacyToken
+        }
+        guard let token = storedToken,
               let data = UserDefaults.standard.data(forKey: StorageKey.user),
               let user = try? JSONDecoder().decode(User.self, from: data) else {
             return
@@ -98,6 +147,7 @@ final class AuthState: ObservableObject {
     }
 
     private func clearSession() {
+        KeychainStore.delete(account: StorageKey.token)
         UserDefaults.standard.removeObject(forKey: StorageKey.token)
         UserDefaults.standard.removeObject(forKey: StorageKey.user)
     }

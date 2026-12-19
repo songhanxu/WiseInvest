@@ -15,7 +15,6 @@ import (
 	"net/url"
 	"sort"
 	"strings"
-	"time"
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -91,7 +90,7 @@ func (s *AShareSectorSkill) Execute(ctx context.Context, input map[string]interf
 		typeCode,
 	)
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := sharedHTTPClient
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
@@ -264,7 +263,7 @@ func (s *AShareStockDetailSkill) Execute(ctx context.Context, input map[string]i
 		return nil, fmt.Errorf("no valid stock codes provided")
 	}
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := sharedHTTPClient
 	var sb strings.Builder
 
 	for _, code := range normalized {
@@ -474,7 +473,7 @@ func SearchAShareByName(ctx context.Context, name string) ([]AShareSearchResult,
 	apiURL := "https://searchapi.eastmoney.com/api/suggest/get?input=" + url.QueryEscape(name) +
 		"&type=14&count=5&markettype=&mktnum=&jys=&classify=&sectype="
 
-	client := &http.Client{Timeout: 8 * time.Second}
+	client := sharedHTTPClient
 	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build request: %w", err)

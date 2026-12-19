@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	openai "github.com/sashabaranov/go-openai"
 	"github.com/songhanxu/wiseinvest/internal/infrastructure/config"
@@ -42,7 +43,11 @@ func NewOpenAIClient(cfg config.OpenAIConfig) *OpenAIClient {
 	if cfg.BaseURL != "" {
 		clientConfig.BaseURL = cfg.BaseURL
 	}
-	clientConfig.HTTPClient.Transport = completionOptionsTransport{base: http.DefaultTransport}
+	baseTransport := http.DefaultTransport.(*http.Transport).Clone()
+	baseTransport.ResponseHeaderTimeout = 90 * time.Second
+	clientConfig.HTTPClient = &http.Client{
+		Transport: completionOptionsTransport{base: baseTransport},
+	}
 	endpoint, _ := url.Parse(clientConfig.BaseURL)
 
 	return &OpenAIClient{

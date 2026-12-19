@@ -2323,10 +2323,26 @@ func getNewsFromMemCache(code, market string) ([]NewsResponse, bool) {
 	return entry.data, true
 }
 
+const maxNewsMemCacheEntries = 500
+
 func setNewsToMemCache(code, market string, data []NewsResponse) {
 	key := getNewsCacheKey(code, market)
+	now := time.Now()
 	newsMemCacheMu.Lock()
-	newsMemCache[key] = &newsCacheEntry{data: data, timestamp: time.Now()}
+	if _, exists := newsMemCache[key]; !exists && len(newsMemCache) >= maxNewsMemCacheEntries {
+		for k, v := range newsMemCache {
+			if now.Sub(v.timestamp) > newsCacheTTL {
+				delete(newsMemCache, k)
+			}
+		}
+		if len(newsMemCache) >= maxNewsMemCacheEntries {
+			for k := range newsMemCache {
+				delete(newsMemCache, k)
+				break
+			}
+		}
+	}
+	newsMemCache[key] = &newsCacheEntry{data: data, timestamp: now}
 	newsMemCacheMu.Unlock()
 }
 

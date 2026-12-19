@@ -3,6 +3,7 @@ package config
 import "testing"
 
 func TestAccountBootstrapRequiresExplicitExistingUser(t *testing.T) {
+	t.Setenv("JWT_SECRET", "test-jwt-secret-with-at-least-32-characters")
 	t.Setenv("AUTH_BOOTSTRAP_USER_ID", "")
 	t.Setenv("AUTH_BOOTSTRAP_USERNAME", "")
 	t.Setenv("AUTH_BOOTSTRAP_PASSWORD", "")

@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -77,8 +78,36 @@ type WSClient struct {
 	conn *websocket.Conn
 	send chan []byte // Buffered channel of outbound messages
 
+	sendMu sync.RWMutex
+	closed bool
+
 	mu       sync.Mutex
 	channels map[channelKey]bool // Channels this client is subscribed to
+}
+
+// trySend non-blockingly enqueues data if the client send channel is still open.
+func (c *WSClient) trySend(data []byte) bool {
+	c.sendMu.RLock()
+	defer c.sendMu.RUnlock()
+	if c.closed {
+		return false
+	}
+	select {
+	case c.send <- data:
+		return true
+	default:
+		return false
+	}
+}
+
+// closeSend idempotently marks the client closed and closes its outbound channel.
+func (c *WSClient) closeSend() {
+	c.sendMu.Lock()
+	if !c.closed {
+		c.closed = true
+		close(c.send)
+	}
+	c.sendMu.Unlock()
 }
 
 const (
@@ -92,6 +121,10 @@ const (
 	maxMessageSize = 4096
 	// Send buffer size
 	sendBufSize = 256
+	// Maximum concurrent WebSocket connections per hub
+	maxWSClients = 1000
+	// Maximum cached channel payloads in lastData
+	maxLastDataEntries = 500
 )
 
 // readPump pumps messages from the WebSocket connection to the hub.
@@ -123,10 +156,7 @@ func (c *WSClient) readPump() {
 		case "ping":
 			// Respond with pong
 			pong, _ := json.Marshal(WSMessage{Type: "pong"})
-			select {
-			case c.send <- pong:
-			default:
-			}
+			c.trySend(pong)
 
 		case "subscribe":
 			var params WSSubscribeParams
@@ -238,6 +268,9 @@ type broadcast struct {
 type WSHub struct {
 	logger *logger.Logger
 
+	// Protects reads of clients/channels counts from outside run()
+	stateMu sync.RWMutex
+
 	// Registered clients
 	clients map[*WSClient]bool
 
@@ -247,6 +280,10 @@ type WSHub struct {
 	// Last data for each channel (for instant delivery on subscribe)
 	lastData   map[channelKey][]byte
 	lastDataMu sync.RWMutex
+
+	// Allowed browser origins for WebSocket upgrades (empty Origin is allowed for native clients)
+	originsMu      sync.RWMutex
+	allowedOrigins map[string]struct{}
 
 	// Inbound channels
 	register    chan *WSClient
@@ -259,73 +296,126 @@ type WSHub struct {
 // NewWSHub creates and starts a new WebSocket hub.
 func NewWSHub(log *logger.Logger) *WSHub {
 	hub := &WSHub{
-		logger:      log,
-		clients:     make(map[*WSClient]bool),
-		channels:    make(map[channelKey]map[*WSClient]bool),
-		lastData:    make(map[channelKey][]byte),
-		register:    make(chan *WSClient, 64),
-		unregister:  make(chan *WSClient, 64),
-		subscribe:   make(chan subscription, 256),
-		unsubscribe: make(chan subscription, 256),
-		broadcastCh: make(chan broadcast, 512),
+		logger:         log,
+		clients:        make(map[*WSClient]bool),
+		channels:       make(map[channelKey]map[*WSClient]bool),
+		lastData:       make(map[channelKey][]byte),
+		allowedOrigins: make(map[string]struct{}),
+		register:       make(chan *WSClient, 64),
+		unregister:     make(chan *WSClient, 64),
+		subscribe:      make(chan subscription, 256),
+		unsubscribe:    make(chan subscription, 256),
+		broadcastCh:    make(chan broadcast, 512),
 	}
 	go hub.run()
 	return hub
 }
 
-// run is the main event loop — processes all hub events sequentially (no locks needed).
+// SetAllowedOrigins configures allowed browser Origin headers for WebSocket upgrades.
+func (h *WSHub) SetAllowedOrigins(origins []string) {
+	allowed := make(map[string]struct{}, len(origins))
+	for _, origin := range origins {
+		o := strings.TrimRight(strings.TrimSpace(origin), "/")
+		if o != "" && o != "*" {
+			allowed[o] = struct{}{}
+		}
+	}
+	h.originsMu.Lock()
+	h.allowedOrigins = allowed
+	h.originsMu.Unlock()
+}
+
+func (h *WSHub) checkOrigin(r *http.Request) bool {
+	origin := strings.TrimRight(strings.TrimSpace(r.Header.Get("Origin")), "/")
+	// Native iOS / mini program / non-browser clients do not send an Origin header.
+	if origin == "" {
+		return true
+	}
+	h.originsMu.RLock()
+	defer h.originsMu.RUnlock()
+	if len(h.allowedOrigins) == 0 {
+		// Fallback when SetAllowedOrigins hasn't been called: match Host header.
+		return strings.HasSuffix(origin, "://"+r.Host)
+	}
+	_, ok := h.allowedOrigins[origin]
+	return ok
+}
+
+// removeClient unregisters a client from all channels and idempotently closes its send channel.
+// Must only be called from h.run().
+func (h *WSHub) removeClient(client *WSClient) {
+	h.stateMu.Lock()
+	if _, ok := h.clients[client]; ok {
+		for ch, subscribers := range h.channels {
+			delete(subscribers, client)
+			if len(subscribers) == 0 {
+				delete(h.channels, ch)
+			}
+		}
+		delete(h.clients, client)
+	}
+	remaining := len(h.clients)
+	h.stateMu.Unlock()
+
+	client.closeSend()
+	h.logger.Infof("[WS] Client disconnected (%d remaining)", remaining)
+}
+
+// run is the main event loop — processes all hub events sequentially.
 func (h *WSHub) run() {
 	for {
 		select {
 		case client := <-h.register:
+			h.stateMu.Lock()
 			h.clients[client] = true
-			h.logger.Infof("[WS] Client connected (%d total)", len(h.clients))
+			total := len(h.clients)
+			h.stateMu.Unlock()
+			h.logger.Infof("[WS] Client connected (%d total)", total)
 
 		case client := <-h.unregister:
-			if _, ok := h.clients[client]; ok {
-				// Remove from all channel subscriptions
-				for ch, subscribers := range h.channels {
-					delete(subscribers, client)
-					if len(subscribers) == 0 {
-						delete(h.channels, ch)
-					}
-				}
-				delete(h.clients, client)
-				close(client.send)
-				h.logger.Infof("[WS] Client disconnected (%d remaining)", len(h.clients))
-			}
+			h.removeClient(client)
 
 		case sub := <-h.subscribe:
-			if h.channels[sub.channel] == nil {
-				h.channels[sub.channel] = make(map[*WSClient]bool)
+			h.stateMu.Lock()
+			if h.clients[sub.client] {
+				if h.channels[sub.channel] == nil {
+					h.channels[sub.channel] = make(map[*WSClient]bool)
+				}
+				h.channels[sub.channel][sub.client] = true
 			}
-			h.channels[sub.channel][sub.client] = true
+			h.stateMu.Unlock()
 
 		case sub := <-h.unsubscribe:
+			h.stateMu.Lock()
 			if subscribers, ok := h.channels[sub.channel]; ok {
 				delete(subscribers, sub.client)
 				if len(subscribers) == 0 {
 					delete(h.channels, sub.channel)
 				}
 			}
+			h.stateMu.Unlock()
 
 		case bc := <-h.broadcastCh:
-			// Store as last data for new subscribers
+			// Store as last data for new subscribers (bounded cache)
 			h.lastDataMu.Lock()
+			if _, exists := h.lastData[bc.channel]; !exists && len(h.lastData) >= maxLastDataEntries {
+				for k := range h.lastData {
+					delete(h.lastData, k)
+					break
+				}
+			}
 			h.lastData[bc.channel] = bc.data
 			h.lastDataMu.Unlock()
 
-			// Push to all subscribed clients
-			subscribers := h.channels[bc.channel]
-			for client := range subscribers {
-				select {
-				case client.send <- bc.data:
-				default:
-					// Client send buffer full — disconnect it
-					close(client.send)
-					delete(subscribers, client)
-					delete(h.clients, client)
+			// Push to all subscribed clients; collect slow/closed clients to remove cleanly
+			var toRemove []*WSClient
+			for client := range h.channels[bc.channel] {
+				if !client.trySend(bc.data) {
+					toRemove = append(toRemove, client)
 				}
+			}
+			for _, client := range toRemove {
+				h.removeClient(client)
 			}
 		}
 	}
@@ -347,20 +437,21 @@ func (h *WSHub) sendLastData(client *WSClient, channel channelKey) {
 	h.lastDataMu.RUnlock()
 
 	if ok && len(data) > 0 {
-		select {
-		case client.send <- data:
-		default:
-		}
+		client.trySend(data)
 	}
 }
 
 // ClientCount returns the number of currently connected clients.
 func (h *WSHub) ClientCount() int {
+	h.stateMu.RLock()
+	defer h.stateMu.RUnlock()
 	return len(h.clients)
 }
 
 // ChannelSubscriberCount returns the number of subscribers for a given channel.
 func (h *WSHub) ChannelSubscriberCount(channel channelKey) int {
+	h.stateMu.RLock()
+	defer h.stateMu.RUnlock()
 	if subs, ok := h.channels[channel]; ok {
 		return len(subs)
 	}
@@ -371,15 +462,19 @@ func (h *WSHub) ChannelSubscriberCount(channel channelKey) int {
 // HTTP Upgrade Handler — Gin compatible
 // ──────────────────────────────────────────────────────────────────────────────
 
-var upgrader = websocket.Upgrader{
-	ReadBufferSize:  1024,
-	WriteBufferSize: 4096,
-	// Allow all origins (iOS app connects directly)
-	CheckOrigin: func(r *http.Request) bool { return true },
-}
-
 // HandleWS upgrades HTTP to WebSocket and registers the client with the hub.
 func (h *WSHub) HandleWS(c *gin.Context) {
+	if h.ClientCount() >= maxWSClients {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "WebSocket connection limit reached"})
+		return
+	}
+
+	upgrader := websocket.Upgrader{
+		ReadBufferSize:  1024,
+		WriteBufferSize: 4096,
+		CheckOrigin:     h.checkOrigin,
+	}
+
 	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
 		h.logger.WithField("error", err).Warn("[WS] Upgrade failed")

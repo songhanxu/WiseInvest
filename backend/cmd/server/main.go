@@ -73,6 +73,11 @@ func main() {
 	if err != nil {
 		log.Fatalf("Failed to connect to Redis: %v", err)
 	}
+	defer func() {
+		if err := redisClient.Close(); err != nil {
+			log.WithField("error", err).Warn("Failed to close Redis client")
+		}
+	}()
 	log.Info("Redis connected successfully")
 
 	// Initialize LLM client
@@ -203,7 +208,7 @@ func main() {
 	defer sched.Stop()
 
 	// Initialize HTTP server
-	router := api.NewRouter(conversationService, authHandler, deviceHandler, stockHandler, accountHandler, alertHandler, jwtSvc, log)
+	router := api.NewRouter(conversationService, authHandler, deviceHandler, stockHandler, accountHandler, alertHandler, jwtSvc, log, cfg.CORS.AllowedOrigins)
 
 	server := &http.Server{
 		Addr:         fmt.Sprintf(":%s", cfg.Server.Port),

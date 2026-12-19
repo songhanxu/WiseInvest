@@ -224,35 +224,71 @@ Page(themedPage({
   },
 
   handleStreamChunk(streamingId, chunk) {
-    const messages = [...this.data.messages];
-    const idx = messages.findIndex((m) => m.id === streamingId);
+    const idx = this.data.messages.findIndex((m) => m.id === streamingId);
     if (idx < 0) return;
 
-    const target = { ...messages[idx] };
+    const current = this.pendingStreamTarget && this.pendingStreamTarget.id === streamingId
+      ? this.pendingStreamTarget
+      : { ...this.data.messages[idx] };
+
     if (chunk.type === 'thought') {
       const lines = (chunk.content || '')
         .split('\n')
         .map((line) => line.trim())
         .filter(Boolean);
 
-      const thinkingLines = [...(target.thinkingLines || [])];
+      const thinkingLines = [...(current.thinkingLines || [])];
       lines.forEach((line) => {
         if (thinkingLines.length >= 4) return;
         if (thinkingLines[thinkingLines.length - 1] !== line) {
           thinkingLines.push(line);
         }
       });
-      target.thinkingLines = thinkingLines;
+      current.thinkingLines = thinkingLines;
     } else {
-      target.content = `${target.content || ''}${chunk.content || ''}`;
+      current.content = `${current.content || ''}${chunk.content || ''}`;
     }
 
-    messages[idx] = target;
-    this.setData({ messages }, () => this.scrollToBottom());
+    this.pendingStreamTarget = current;
+    this.pendingStreamIdx = idx;
+
+    if (typeof setTimeout === 'function') {
+      if (!this.streamFlushTimer) {
+        this.streamFlushTimer = setTimeout(() => this.flushStreamChunk(), 60);
+      }
+    } else {
+      this.flushStreamChunk();
+    }
+  },
+
+  flushStreamChunk() {
+    if (this.streamFlushTimer && typeof clearTimeout === 'function') {
+      clearTimeout(this.streamFlushTimer);
+      this.streamFlushTimer = null;
+    }
+    if (!this.pendingStreamTarget) return;
+    const idx = this.pendingStreamIdx;
+    const target = this.pendingStreamTarget;
+    this.pendingStreamTarget = null;
+    if (idx < 0 || !this.data.messages[idx] || this.data.messages[idx].id !== target.id) return;
+
+    const nextContent = target.content || '';
+    const nextThinking = target.thinkingLines || [];
+    this.data.messages[idx].content = nextContent;
+    this.data.messages[idx].thinkingLines = nextThinking;
+
+    this.setData(
+      {
+        [`messages[${idx}].content`]: nextContent,
+        [`messages[${idx}].thinkingLines`]: nextThinking,
+      },
+      () => this.scrollToBottom()
+    );
   },
 
   finishStreaming(streamingId) {
     if (this.currentStreamingId !== streamingId) return;
+    this.flushStreamChunk();
 
     const messages = [...this.data.messages];
     const idx = messages.findIndex((m) => m.id === streamingId);

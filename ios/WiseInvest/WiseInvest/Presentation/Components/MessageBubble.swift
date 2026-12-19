@@ -7,6 +7,7 @@ struct MessageBubble: View {
     var onRegenerate: (() -> Void)? = nil
 
     @State private var animationPhase = 0
+    @State private var animationTimer: Timer?
     @State private var copied = false
 
     var body: some View {
@@ -25,6 +26,7 @@ struct MessageBubble: View {
                     StreamingIndicator(animationPhase: animationPhase)
                         .padding(.horizontal, 12)
                         .onAppear { startAnimation() }
+                        .onDisappear { stopAnimation() }
                 } else {
                     // 时间 + 操作按钮
                     HStack(spacing: 12) {
@@ -115,13 +117,20 @@ struct MessageBubble: View {
     }
 
     private func startAnimation() {
-        Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { timer in
+        stopAnimation()
+        animationTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { timer in
             if !message.isStreaming {
                 timer.invalidate()
+                animationTimer = nil
                 return
             }
             animationPhase = (animationPhase + 1) % 3
         }
+    }
+
+    private func stopAnimation() {
+        animationTimer?.invalidate()
+        animationTimer = nil
     }
 }
 

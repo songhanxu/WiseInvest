@@ -1,26 +1,53 @@
 import Foundation
 import Combine
 
+/// Splits raw SSE bytes on newline (0x0A) before UTF-8 decoding so multi-byte
+/// characters split across network packets are never dropped.
+private struct SSEByteLineSplitter {
+    private var buffer = Data()
+
+    mutating func append(_ data: Data) -> [String] {
+        buffer.append(data)
+        var lines: [String] = []
+        let newline: UInt8 = 0x0A
+        while let idx = buffer.firstIndex(of: newline) {
+            let lineData = buffer[buffer.startIndex..<idx]
+            buffer.removeSubrange(buffer.startIndex...idx)
+            if var line = String(data: lineData, encoding: .utf8) {
+                if line.hasSuffix("\r") { line.removeLast() }
+                lines.append(line)
+            }
+        }
+        return lines
+    }
+
+    mutating func flushRemaining() -> [String] {
+        guard !buffer.isEmpty else { return [] }
+        defer { buffer.removeAll(keepingCapacity: false) }
+        guard var line = String(data: buffer, encoding: .utf8) else { return [] }
+        if line.hasSuffix("\r") { line.removeLast() }
+        return [line]
+    }
+}
+
 /// SSE delegate that parses group chat events (include agent_id field).
 private class GroupStreamingDelegate: NSObject, URLSessionDataDelegate {
     let subject: PassthroughSubject<GroupStreamChunk, Error>
-    var buffer = ""
+    private var splitter = SSEByteLineSplitter()
+    private var terminated = false
 
     init(subject: PassthroughSubject<GroupStreamChunk, Error>) {
         self.subject = subject
     }
 
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        guard let chunk = String(data: data, encoding: .utf8) else { return }
-        buffer += chunk
-
-        let lines = buffer.components(separatedBy: "\n")
-        buffer = lines.last ?? ""
-
-        for line in lines.dropLast() {
-            guard line.hasPrefix("data: ") else { continue }
-            let jsonString = String(line.dropFirst(6))
+    private func handleLines(_ lines: [String]) {
+        for line in lines {
+            guard !terminated else { return }
+            guard line.hasPrefix("data:") else { continue }
+            let jsonString = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+            guard !jsonString.isEmpty else { continue }
             if jsonString == "[DONE]" {
+                terminated = true
                 subject.send(completion: .finished)
                 return
             }
@@ -30,6 +57,7 @@ private class GroupStreamingDelegate: NSObject, URLSessionDataDelegate {
             else { continue }
 
             if let errorText = json["error"] as? String {
+                terminated = true
                 subject.send(completion: .failure(
                     NSError(domain: "SSE", code: -1, userInfo: [NSLocalizedDescriptionKey: errorText])
                 ))
@@ -44,11 +72,22 @@ private class GroupStreamingDelegate: NSObject, URLSessionDataDelegate {
         }
     }
 
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        handleLines(splitter.append(data))
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        defer { session.finishTasksAndInvalidate() }
+        guard !terminated else { return }
         if let error = error {
+            terminated = true
             subject.send(completion: .failure(error))
         } else {
-            subject.send(completion: .finished)
+            handleLines(splitter.flushRemaining())
+            if !terminated {
+                terminated = true
+                subject.send(completion: .finished)
+            }
         }
     }
 }
@@ -56,49 +95,57 @@ private class GroupStreamingDelegate: NSObject, URLSessionDataDelegate {
 /// Streaming delegate for SSE
 private class StreamingDelegate: NSObject, URLSessionDataDelegate {
     let subject: PassthroughSubject<StreamChunk, Error>
-    var buffer = ""
-    
+    private var splitter = SSEByteLineSplitter()
+    private var terminated = false
+
     init(subject: PassthroughSubject<StreamChunk, Error>) {
         self.subject = subject
     }
-    
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        guard let chunk = String(data: data, encoding: .utf8) else { return }
-        buffer += chunk
-        
-        // Process complete lines
-        let lines = buffer.components(separatedBy: "\n")
-        buffer = lines.last ?? ""
-        
-        for line in lines.dropLast() {
-            if line.hasPrefix("data: ") {
-                let jsonString = String(line.dropFirst(6))
-                if jsonString == "[DONE]" {
-                    subject.send(completion: .finished)
+
+    private func handleLines(_ lines: [String]) {
+        for line in lines {
+            guard !terminated else { return }
+            guard line.hasPrefix("data:") else { continue }
+            let jsonString = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+            guard !jsonString.isEmpty else { continue }
+            if jsonString == "[DONE]" {
+                terminated = true
+                subject.send(completion: .finished)
+                return
+            }
+
+            if let data = jsonString.data(using: .utf8),
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                if let errorText = json["error"] as? String {
+                    terminated = true
+                    subject.send(completion: .failure(NSError(domain: "SSE", code: -1, userInfo: [NSLocalizedDescriptionKey: errorText])))
                     return
                 }
-                
-                if let data = jsonString.data(using: .utf8),
-                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                    if let errorText = json["error"] as? String {
-                        subject.send(completion: .failure(NSError(domain: "SSE", code: -1, userInfo: [NSLocalizedDescriptionKey: errorText])))
-                        return
-                    }
 
-                    guard let content = json["content"] as? String else { continue }
-                    let typeRaw = (json["type"] as? String) ?? StreamChunkType.content.rawValue
-                    let type = StreamChunkType(rawValue: typeRaw) ?? .content
-                    subject.send(StreamChunk(type: type, content: content))
-                }
+                guard let content = json["content"] as? String else { continue }
+                let typeRaw = (json["type"] as? String) ?? StreamChunkType.content.rawValue
+                let type = StreamChunkType(rawValue: typeRaw) ?? .content
+                subject.send(StreamChunk(type: type, content: content))
             }
         }
     }
-    
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        handleLines(splitter.append(data))
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        defer { session.finishTasksAndInvalidate() }
+        guard !terminated else { return }
         if let error = error {
+            terminated = true
             subject.send(completion: .failure(error))
         } else {
-            subject.send(completion: .finished)
+            handleLines(splitter.flushRemaining())
+            if !terminated {
+                terminated = true
+                subject.send(completion: .finished)
+            }
         }
     }
 }
@@ -266,7 +313,12 @@ class APIClient {
         let task = streamingSession.dataTask(with: request)
         task.resume()
         
-        return subject.eraseToAnyPublisher()
+        return subject
+            .handleEvents(receiveCancel: {
+                task.cancel()
+                streamingSession.invalidateAndCancel()
+            })
+            .eraseToAnyPublisher()
     }
 
     // MARK: - Group Chat (慧投圆桌)
@@ -309,9 +361,15 @@ class APIClient {
 
         let delegate = GroupStreamingDelegate(subject: subject)
         let streamingSession = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
-        streamingSession.dataTask(with: request).resume()
+        let task = streamingSession.dataTask(with: request)
+        task.resume()
 
-        return subject.eraseToAnyPublisher()
+        return subject
+            .handleEvents(receiveCancel: {
+                task.cancel()
+                streamingSession.invalidateAndCancel()
+            })
+            .eraseToAnyPublisher()
     }
 
     // MARK: - Push Notifications

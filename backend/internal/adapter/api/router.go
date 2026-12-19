@@ -1,6 +1,8 @@
 package api
 
 import (
+	"time"
+
 	"github.com/gin-gonic/gin"
 	"github.com/songhanxu/wiseinvest/internal/adapter/api/handler"
 	"github.com/songhanxu/wiseinvest/internal/adapter/api/middleware"
@@ -19,15 +21,20 @@ func NewRouter(
 	alertHandler *handler.PriceAlertHandler,
 	jwtSvc *auth.JWTService,
 	logger *logger.Logger,
+	allowedOrigins []string,
 ) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	stockHandler.SetAccountHandler(accountHandler)
+	stockHandler.WSHub().SetAllowedOrigins(allowedOrigins)
 
 	router := gin.New()
-	_ = router.SetTrustedProxies([]string{"127.0.0.1", "::1", "172.16.0.0/12"})
+	if err := router.SetTrustedProxies([]string{"127.0.0.1", "::1", "172.16.0.0/12"}); err != nil {
+		logger.WithField("error", err).Warn("Failed to set trusted proxies")
+	}
 	router.Use(middleware.Logger(logger))
 	router.Use(middleware.Recovery(logger))
-	router.Use(middleware.CORS())
+	router.Use(middleware.BodySizeLimit(2 << 20)) // 2MB max request body
+	router.Use(middleware.CORS(allowedOrigins...))
 
 	router.GET("/health", func(c *gin.Context) {
 		c.JSON(200, gin.H{"status": "ok", "service": "wiseinvest-api"})
@@ -72,13 +79,8 @@ func NewRouter(
 			stocks.GET("/fundamentals", stockHandler.GetFundamentals)
 			stocks.GET("/kline", stockHandler.GetKLineData)
 			stocks.GET("/news", stockHandler.GetStockNews)
-			stocks.GET("/news/enhance", stockHandler.EnhanceNewsItem)
-			stocks.POST("/news/enhance/batch", stockHandler.EnhanceBatchNews)
 			stocks.POST("/news/batch", stockHandler.GetBatchNews)
-			stocks.POST("/analysis/enhance", stockHandler.EnhanceAnalysis)
 			stocks.GET("/analysis/conclusion", stockHandler.GetAnalysisConclusion)
-			stocks.POST("/analysis/batch-conclusion", stockHandler.BatchAnalysisConclusion)
-			stocks.POST("/analysis/batch-enhance", stockHandler.BatchEnhanceAnalysis)
 			stocks.GET("/analysis/cached", stockHandler.GetCachedAnalysis)
 		}
 
@@ -89,6 +91,16 @@ func NewRouter(
 		protected := v1.Group("")
 		protected.Use(middleware.Auth(jwtSvc))
 		{
+			// LLM-backed stock research & news enhancement (auth + per-user rate limit)
+			llmStocks := protected.Group("/stocks")
+			llmStocks.Use(middleware.RateLimit(30, time.Minute))
+			{
+				llmStocks.GET("/news/enhance", stockHandler.EnhanceNewsItem)
+				llmStocks.POST("/news/enhance/batch", stockHandler.EnhanceBatchNews)
+				llmStocks.POST("/analysis/enhance", stockHandler.EnhanceAnalysis)
+				llmStocks.POST("/analysis/batch-conclusion", stockHandler.BatchAnalysisConclusion)
+				llmStocks.POST("/analysis/batch-enhance", stockHandler.BatchEnhanceAnalysis)
+			}
 			// Device token registration for push notifications
 			devices := protected.Group("/devices")
 			{

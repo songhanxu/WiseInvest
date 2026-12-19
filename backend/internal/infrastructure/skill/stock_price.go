@@ -53,7 +53,7 @@ func (s *ASharePriceSkill) Execute(ctx context.Context, input map[string]interfa
 	}
 
 	url := "http://qt.gtimg.cn/q=" + strings.Join(normalized, ",")
-	client := &http.Client{Timeout: 8 * time.Second}
+	client := sharedHTTPClient
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
@@ -227,7 +227,7 @@ func (s *USStockPriceSkill) executeTencent(ctx context.Context, input map[string
 	}
 
 	apiURL := fmt.Sprintf("https://qt.gtimg.cn/q=%s", strings.Join(tCodes, ","))
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := sharedHTTPClient
 	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -141,6 +142,10 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid JWT_EXPIRATION: %w", err)
 	}
+	jwtSecret := strings.TrimSpace(os.Getenv("JWT_SECRET"))
+	if jwtSecret == "" || jwtSecret == "change-me-in-production" || strings.HasPrefix(jwtSecret, "your-") || len(jwtSecret) < 32 {
+		return nil, fmt.Errorf("JWT_SECRET must be explicitly configured with at least 32 characters (do not use default placeholders)")
+	}
 	filingInsight, err := loadFilingInsightConfig()
 	if err != nil {
 		return nil, err
@@ -186,13 +191,11 @@ func Load() (*Config, error) {
 			Testnet:   getEnv("BINANCE_TESTNET", "false") == "true",
 		},
 		JWT: JWTConfig{
-			Secret:     getEnv("JWT_SECRET", "change-me-in-production"),
+			Secret:     jwtSecret,
 			Expiration: jwtExpiration,
 		},
 		CORS: CORSConfig{
-			AllowedOrigins: []string{
-				getEnv("CORS_ALLOWED_ORIGINS", "http://localhost:3000"),
-			},
+			AllowedOrigins: parseCSVEnv("CORS_ALLOWED_ORIGINS", "https://hanxusong.asia,https://www.hanxusong.asia,http://localhost:3000,http://localhost:5173"),
 		},
 		WeChat: WeChatConfig{
 			AppID:         getEnv("WECHAT_APP_ID", ""),
@@ -218,6 +221,18 @@ func getEnv(key, defaultValue string) string {
 		return value
 	}
 	return defaultValue
+}
+
+func parseCSVEnv(key, defaultValue string) []string {
+	raw := getEnv(key, defaultValue)
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 // DSN returns the database connection string

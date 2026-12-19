@@ -121,7 +121,7 @@ func (h *ConversationHandler) DeleteConversation(c *gin.Context) {
 // SendMessageRequest represents a request to send a message
 type SendMessageRequest struct {
 	ConversationID  uint   `json:"conversation_id" binding:"required"`
-	Content         string `json:"content" binding:"required"`
+	Content         string `json:"content" binding:"required,max=16000"`
 	Model           string `json:"model"`
 	ReasoningEffort string `json:"reasoning_effort"`
 }

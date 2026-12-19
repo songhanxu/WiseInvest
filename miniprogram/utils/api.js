@@ -35,6 +35,9 @@ function request({ url, method = 'GET', data, needAuth = false }) {
           reject(new Error('接口隧道当前离线，请启动 ngrok 后重试'));
           return;
         }
+        if (res.statusCode === 401 && app && typeof app.clearAuth === 'function') {
+          app.clearAuth();
+        }
         const msg = (res.data && res.data.error) || `HTTP ${res.statusCode}`;
         reject(new Error(msg));
       },
@@ -43,23 +46,135 @@ function request({ url, method = 'GET', data, needAuth = false }) {
   });
 }
 
-function decodeChunk(arrayBuffer) {
-  try {
-    if (typeof TextDecoder !== 'undefined') {
-      return new TextDecoder('utf-8').decode(arrayBuffer);
-    }
-  } catch (_) {}
+function createUTF8StreamDecoder() {
+  if (typeof TextDecoder !== 'undefined') {
+    try {
+      const decoder = new TextDecoder('utf-8');
+      return {
+        decode(arrayBuffer, flush = false) {
+          if (!arrayBuffer || arrayBuffer.byteLength === 0) {
+            return flush ? decoder.decode() : '';
+          }
+          return decoder.decode(new Uint8Array(arrayBuffer), { stream: !flush });
+        },
+      };
+    } catch (_) {}
+  }
 
-  const bytes = new Uint8Array(arrayBuffer);
-  let result = '';
-  for (let i = 0; i < bytes.length; i += 1) {
-    result += String.fromCharCode(bytes[i]);
-  }
-  try {
-    return decodeURIComponent(escape(result));
-  } catch (_) {
-    return result;
-  }
+  // Fallback for runtimes without TextDecoder: hold incomplete trailing UTF-8 bytes across chunks.
+  let pending = new Uint8Array(0);
+  return {
+    decode(arrayBuffer, flush = false) {
+      const incoming = arrayBuffer ? new Uint8Array(arrayBuffer) : new Uint8Array(0);
+      const merged = new Uint8Array(pending.length + incoming.length);
+      merged.set(pending, 0);
+      merged.set(incoming, pending.length);
+
+      let validLen = merged.length;
+      if (!flush && validLen > 0) {
+        // Walk back at most 3 bytes to find an incomplete multi-byte lead byte.
+        let i = validLen - 1;
+        while (i >= 0 && i >= validLen - 4 && (merged[i] & 0xc0) === 0x80) {
+          i -= 1;
+        }
+        if (i >= 0) {
+          const lead = merged[i];
+          const expected = (lead & 0x80) === 0 ? 1
+            : (lead & 0xe0) === 0xc0 ? 2
+            : (lead & 0xf0) === 0xe0 ? 3
+            : (lead & 0xf8) === 0xf0 ? 4 : 1;
+          if (validLen - i < expected) {
+            validLen = i;
+          }
+        }
+      }
+
+      const complete = merged.subarray(0, validLen);
+      pending = flush ? new Uint8Array(0) : merged.slice(validLen);
+
+      let binary = '';
+      for (let idx = 0; idx < complete.length; idx += 1) {
+        binary += String.fromCharCode(complete[idx]);
+      }
+      try {
+        return decodeURIComponent(escape(binary));
+      } catch (_) {
+        return binary;
+      }
+    },
+  };
+}
+
+function createSSEParser({ onChunk, onDone, onError }) {
+  const utf8 = createUTF8StreamDecoder();
+  let sseBuffer = '';
+  let terminated = false;
+
+  const finishDone = () => {
+    if (terminated) return;
+    terminated = true;
+    if (onDone) onDone();
+  };
+
+  const finishError = (err) => {
+    if (terminated) return;
+    terminated = true;
+    if (onError) onError(err);
+  };
+
+  const processLines = (lines) => {
+    for (let i = 0; i < lines.length; i += 1) {
+      if (terminated) return;
+      const line = (lines[i] || '').replace(/\r$/, '').trim();
+      if (!line.startsWith('data:')) continue;
+
+      const payload = line.slice(5).trim();
+      if (!payload) continue;
+      if (payload === '[DONE]') {
+        finishDone();
+        return;
+      }
+
+      try {
+        const json = JSON.parse(payload);
+        if (json.error) {
+          finishError(new Error(json.error));
+          return;
+        }
+        if (onChunk) {
+          onChunk({
+            type: json.type || 'content',
+            content: json.content || '',
+            agent_id: json.agent_id || '',
+          });
+        }
+      } catch (_) {}
+    }
+  };
+
+  return {
+    push(arrayBuffer) {
+      if (terminated) return;
+      sseBuffer += utf8.decode(arrayBuffer, false);
+      const lines = sseBuffer.split('\n');
+      sseBuffer = lines.pop() || '';
+      processLines(lines);
+    },
+    end() {
+      if (terminated) return;
+      sseBuffer += utf8.decode(null, true);
+      if (sseBuffer.trim()) {
+        processLines(sseBuffer.split('\n'));
+      }
+      finishDone();
+    },
+    fail(err) {
+      finishError(err);
+    },
+    isTerminated() {
+      return terminated;
+    },
+  };
 }
 
 function streamRequest({ url, data, onChunk, onDone, onError }) {
@@ -77,9 +192,19 @@ function streamRequest({ url, data, onChunk, onDone, onError }) {
     headers.Authorization = `Bearer ${app.globalData.auth.token}`;
   }
 
-  let sseBuffer = '';
+  let task = null;
+  const parser = createSSEParser({
+    onChunk,
+    onDone,
+    onError: (err) => {
+      if (task && typeof task.abort === 'function') {
+        try { task.abort(); } catch (_) {}
+      }
+      if (onError) onError(err);
+    },
+  });
 
-  const task = wx.request({
+  task = wx.request({
     url: `${getBaseURL()}${url}`,
     method: 'POST',
     header: headers,
@@ -88,53 +213,27 @@ function streamRequest({ url, data, onChunk, onDone, onError }) {
     responseType: 'arraybuffer',
     success: (res) => {
       if (res.statusCode < 200 || res.statusCode >= 300) {
+        if (res.statusCode === 401 && app && typeof app.clearAuth === 'function') {
+          app.clearAuth();
+        }
         if ((res.header || {})['ngrok-error-code'] === 'ERR_NGROK_3200') {
-          if (onError) onError(new Error('接口隧道当前离线，请启动 ngrok 后重试'));
+          parser.fail(new Error('接口隧道当前离线，请启动 ngrok 后重试'));
           return;
         }
         const msg = res.data?.error || `HTTP ${res.statusCode}`;
-        if (onError) onError(new Error(msg));
+        parser.fail(new Error(msg));
         return;
       }
-      if (onDone) onDone();
+      parser.end();
     },
     fail: (err) => {
-      if (onError) onError(new Error(normalizeErrorMessage(err.errMsg)));
+      parser.fail(new Error(normalizeErrorMessage(err.errMsg)));
     },
   });
 
   if (task && task.onChunkReceived) {
     task.onChunkReceived((res) => {
-      const text = decodeChunk(res.data || new ArrayBuffer(0));
-      sseBuffer += text;
-
-      const lines = sseBuffer.split('\n');
-      sseBuffer = lines.pop() || '';
-
-      lines.forEach((line) => {
-        const trimmed = (line || '').trim();
-        if (!trimmed.startsWith('data: ')) return;
-
-        const payload = trimmed.slice(6);
-        if (payload === '[DONE]') {
-          return;
-        }
-
-        try {
-          const json = JSON.parse(payload);
-          if (json.error) {
-            if (onError) onError(new Error(json.error));
-            return;
-          }
-          if (onChunk) {
-            onChunk({
-              type: json.type || 'content',
-              content: json.content || '',
-              agent_id: json.agent_id || '',
-            });
-          }
-        } catch (_) {}
-      });
+      parser.push(res.data || new ArrayBuffer(0));
     });
   }
 
@@ -144,4 +243,5 @@ function streamRequest({ url, data, onChunk, onDone, onError }) {
 module.exports = {
   request,
   streamRequest,
+  createSSEParser,
 };

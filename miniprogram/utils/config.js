@@ -1,10 +1,31 @@
+const DEFAULT_PROD_BASE_URL = 'https://hanxusong.asia';
+
 const API_CONFIG = {
-  // 真机调试必须使用已在微信公众平台配置为“request 合法域名”的 HTTPS 域名
-  // 例如：https://api.xxx.com（不可使用 http / localhost / IP）
-  baseURL: 'https://nonimbricative-ungoitered-joyce.ngrok-free.dev',
+  // 生产与体验版固定使用已备案的 HTTPS 域名；开发版可通过本地存储 wiseinvest_dev_api_base 覆盖
+  baseURL: DEFAULT_PROD_BASE_URL,
 };
 
+function getEnvVersion() {
+  try {
+    if (typeof wx !== 'undefined' && typeof wx.getAccountInfoSync === 'function') {
+      return wx.getAccountInfoSync()?.miniProgram?.envVersion || 'release';
+    }
+  } catch (_) {}
+  if (typeof __wxConfig !== 'undefined' && __wxConfig?.envVersion) {
+    return __wxConfig.envVersion;
+  }
+  return 'release';
+}
+
 function getBaseURL() {
+  if (getEnvVersion() === 'develop' && typeof wx !== 'undefined' && typeof wx.getStorageSync === 'function') {
+    try {
+      const override = (wx.getStorageSync('wiseinvest_dev_api_base') || '').trim();
+      if (override) {
+        return override.replace(/\/$/, '');
+      }
+    } catch (_) {}
+  }
   return API_CONFIG.baseURL.replace(/\/$/, '');
 }
 

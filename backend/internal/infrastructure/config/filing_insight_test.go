@@ -8,6 +8,7 @@ import (
 
 func clearFilingEnvironment(t *testing.T) {
 	t.Helper()
+	t.Setenv("JWT_SECRET", "test-jwt-secret-with-at-least-32-characters")
 	for _, key := range []string{"OPENAI_MODEL_PRO", "FILING_INSIGHT_MAX_TOKENS", "FILING_INSIGHT_RETRY_MAX_TOKENS", "FILING_INSIGHT_TIMEOUT", "FILING_INSIGHT_THINKING"} {
 		t.Setenv(key, "")
 	}

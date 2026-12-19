@@ -57,7 +57,7 @@ import {
   Zap
 } from "lucide-react";
 
-const DEFAULT_API_BASE = import.meta.env.VITE_API_BASE_URL?.trim() || (import.meta.env.PROD ? window.location.origin : "http://119.91.58.30");
+const DEFAULT_API_BASE = import.meta.env.VITE_API_BASE_URL?.trim() || (import.meta.env.PROD ? window.location.origin : "http://localhost:8080");
 
 type Tab = "home" | "accounts" | "watchlist" | "chat" | "profile";
 type View = WorkspaceView | "login";
@@ -302,7 +302,7 @@ async function fetchKline(apiBase: string, marketId: MarketId, code: string, per
   );
 }
 
-async function fetchAnalysis(apiBase: string, stock: StockQuote, marketId: MarketId, signal?: AbortSignal) {
+async function fetchAnalysis(apiBase: string, token: string, stock: StockQuote, marketId: MarketId, signal?: AbortSignal) {
   const product = quoteProductIdentity(stock);
   // The cache-only endpoint has no product identity; avoid reusing a stock's
   // analysis for a different Bitget trading product.
@@ -312,7 +312,7 @@ async function fetchAnalysis(apiBase: string, stock: StockQuote, marketId: Marke
       if (cached.cached && cached.analysis?.detail) return cached.analysis;
     } catch (err) { if (signal?.aborted) throw err; }
   }
-  return requestJson<AnalysisResponse>(apiBase, "/api/v1/stocks/analysis/enhance", "", {
+  return requestJson<AnalysisResponse>(apiBase, "/api/v1/stocks/analysis/enhance", token, {
     method: "POST",
     signal,
     body: JSON.stringify({
@@ -352,10 +352,12 @@ async function streamMessage(
   content: string,
   model: string,
   reasoningEffort: string,
-  onChunk: (chunk: { type?: string; content?: string; error?: string }) => void
+  onChunk: (chunk: { type?: string; content?: string; error?: string }) => void,
+  signal?: AbortSignal
 ) {
   const res = await fetch(`${apiBase}/api/v1/messages/stream`, {
     method: "POST",
+    signal,
     headers: {
       "Content-Type": "application/json",
       Accept: "text/event-stream",
@@ -370,23 +372,42 @@ async function streamMessage(
   }
 
   const reader = res.body.getReader();
-  const decoder = new TextDecoder();
+  const decoder = new TextDecoder("utf-8");
   let buffer = "";
 
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop() ?? "";
-
-    for (const line of lines) {
-      if (!line.startsWith("data: ")) continue;
-      const payload = line.slice(6).trim();
+  const processLines = (lines: string[]) => {
+    for (const rawLine of lines) {
+      const line = rawLine.replace(/\r$/, "");
+      if (!line.startsWith("data:")) continue;
+      const payload = line.slice(5).trim();
       if (!payload || payload === "[DONE]") continue;
-      onChunk(JSON.parse(payload));
+      let parsed: { type?: string; content?: string; error?: string };
+      try {
+        parsed = JSON.parse(payload);
+      } catch {
+        // Skip malformed SSE line rather than aborting the whole stream.
+        continue;
+      }
+      onChunk(parsed);
     }
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      processLines(lines);
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      processLines(buffer.split("\n"));
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
   }
 }
 
@@ -504,7 +525,7 @@ const stockKlineCache = new SessionCache<KLinePoint[]>(80);
 const stockAnalysisCache = new SessionCache<AnalysisResponse>(40);
 const stockNewsCache = new SessionCache<NewsItem[]>(40);
 
-function useStockDetail(apiBase: string, market: Market, stock: StockQuote | null, period: KLinePeriod) {
+function useStockDetail(apiBase: string, token: string, market: Market, stock: StockQuote | null, period: KLinePeriod) {
   const cacheKey = JSON.stringify([apiBase, market.id, stock?.id, stock?.source, stock?.provider_symbol, stock?.product_type]);
   const klineKey = `${cacheKey}:${period}`;
   const activeKlineKey = useRef(klineKey); activeKlineKey.current = klineKey;
@@ -561,7 +582,7 @@ function useStockDetail(apiBase: string, market: Market, stock: StockQuote | nul
     if (cached && Date.now() - cached.updatedAt < 300000 && analysisRevision === 0) { setAnalysisLoading(false); return; }
     setAnalysisLoading(true);
 
-    fetchAnalysis(apiBase, stock, market.id, controller.signal)
+    fetchAnalysis(apiBase, token, stock, market.id, controller.signal)
       .then((result) => {
         if (!cancelled) { stockAnalysisCache.set(cacheKey, result); setAnalysis(result); }
       })
@@ -575,7 +596,7 @@ function useStockDetail(apiBase: string, market: Market, stock: StockQuote | nul
       });
 
     return () => { cancelled = true; controller.abort(); };
-  }, [cacheKey, analysisRevision]);
+  }, [cacheKey, token, analysisRevision]);
 
   useEffect(() => {
     if (!stock) return;
@@ -660,7 +681,13 @@ export function App() {
   const [visitedMarkets, setVisitedMarkets] = useState<MarketId[]>([]);
   const [chatVisited, setChatVisited] = useState(false);
   const [accountsVisited, setAccountsVisited] = useState(false);
-  const [apiBase, setApiBase] = useState(() => localStorage.getItem(storage.apiBase) || DEFAULT_API_BASE);
+  const [apiBase, setApiBaseState] = useState(() =>
+    import.meta.env.PROD ? DEFAULT_API_BASE : (localStorage.getItem(storage.apiBase) || DEFAULT_API_BASE)
+  );
+  const setApiBase = (next: string) => {
+    if (import.meta.env.PROD) return;
+    setApiBaseState(next);
+  };
   const [token, setToken] = useState(() => { const saved = localStorage.getItem(storage.token) || ""; return tokenIsActive(saved) ? saved : ""; });
   const lastSessionRefresh = useRef(0);
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -705,7 +732,9 @@ export function App() {
   }, [view, activeMarketId]);
 
   useEffect(() => {
-    localStorage.setItem(storage.apiBase, apiBase);
+    if (!import.meta.env.PROD) {
+      localStorage.setItem(storage.apiBase, apiBase);
+    }
   }, [apiBase]);
 
   useEffect(() => {
@@ -1419,7 +1448,7 @@ function StockDetailPanel({
     if (!availablePeriods.includes(selectedPeriod)) setSelectedPeriod("1d");
   }, [availablePeriods, selectedPeriod]);
 
-  const detail = useStockDetail(apiBase, market, stock, selectedPeriod);
+  const detail = useStockDetail(apiBase, token, market, stock, selectedPeriod);
   const display = detail.quote ?? stock;
 
   return (
@@ -1491,7 +1520,7 @@ function StockDetailPanel({
           </section>
 
           <StockDeepResearch key={`${apiBase}:${market.id}:${stock.id}:${stock.provider_symbol || ""}`} stock={display} period={kLinePeriodLabels[selectedPeriod]} candles={detail.kline} loading={detail.loading && !detail.kline.length} analysis={detail.analysis} analysisLoading={detail.analysisLoading} error={detail.analysisError} onReload={detail.reloadAnalysis} onAskAI={onAskAI} onAskRoundtable={onAskRoundtable} />
-          <StockNews key={`${apiBase}:${market.id}:${stock.id}`} apiBase={apiBase} stock={display} market={market.id} news={detail.news} loading={detail.newsLoading} error={detail.newsError} onReload={detail.reloadNews} onAskAI={onAskAI} />
+          <StockNews key={`${apiBase}:${market.id}:${stock.id}`} apiBase={apiBase} token={token} stock={display} market={market.id} news={detail.news} loading={detail.newsLoading} error={detail.newsError} onReload={detail.reloadNews} onAskAI={onAskAI} />
         </div>
 
         <aside className="insight-column">
@@ -1737,8 +1766,16 @@ function ConversationView({
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const streamAbortRef = useRef<AbortController | null>(null);
   const chatModel = conversation.chatModel ?? "deepseek-flash";
   const reasoningEffort = conversation.reasoningEffort ?? "none";
+
+  useEffect(() => {
+    return () => {
+      streamAbortRef.current?.abort();
+      streamAbortRef.current = null;
+    };
+  }, [conversation.id]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -1774,6 +1811,20 @@ function ConversationView({
     };
     onUpdate(next);
 
+    streamAbortRef.current?.abort();
+    const controller = new AbortController();
+    streamAbortRef.current = controller;
+    let flushTimer: number | null = null;
+    const flushUpdate = () => {
+      if (flushTimer !== null) {
+        window.clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+      if (!controller.signal.aborted) {
+        onUpdate(next);
+      }
+    };
+
     try {
       const backendId = next.backendId ?? (await createConversation(apiBase, token, market)).id;
       next = { ...next, backendId };
@@ -1793,14 +1844,25 @@ function ConversationView({
             return { ...message, content: message.content + (chunk.content ?? "") };
           })
         };
-        onUpdate(next);
-      });
+        if (flushTimer === null) {
+          flushTimer = window.setTimeout(flushUpdate, 50);
+        }
+      }, controller.signal);
+      flushUpdate();
     } catch (err) {
+      if (flushTimer !== null) {
+        window.clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+      if (controller.signal.aborted) return;
       setError(err instanceof Error ? err.message : "发送失败");
       next = { ...next, messages: next.messages.filter((message) => message.id !== assistantId) };
       onUpdate(next);
     } finally {
-      setIsLoading(false);
+      if (streamAbortRef.current === controller) {
+        streamAbortRef.current = null;
+        setIsLoading(false);
+      }
     }
   };
 
