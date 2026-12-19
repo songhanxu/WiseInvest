@@ -1,5 +1,6 @@
+const { themedPage } = require('../../utils/theme');
 const { getMarketById } = require('../../utils/market');
-const { loadConversations, upsertConversation } = require('../../utils/storage');
+const { loadConversations, upsertConversation, removeConversationById } = require('../../utils/storage');
 const { createConversation, sendStreamMessage } = require('../../utils/conversation-service');
 
 function createId() {
@@ -36,7 +37,7 @@ function generateTitle(firstUserMessage) {
   return msg || '新对话';
 }
 
-Page({
+Page(themedPage({
   data: {
     market: getMarketById('a_share'),
     conversationId: '',
@@ -50,12 +51,22 @@ Page({
     createdAt: '',
     keyboardHeight: 0,
     windowHeight: 812,
+    modelOptions: [{ id: 'deepseek-flash', label: 'DeepSeek Flash' }, { id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro' }],
+    effortOptions: [{ id: 'none', label: '关闭思考' }, { id: 'low', label: '低' }, { id: 'high', label: '高' }, { id: 'max', label: 'Max' }],
+    modelIndex: 0,
+    effortIndex: 0,
+    guest: false,
   },
 
   streamTask: null,
   currentStreamingId: '',
 
   async onLoad(options) {
+    if (!getApp().isAuthenticated()) { this.setData({ guest: true }); return; }
+    const savedSelection = (wx.getStorageSync ? wx.getStorageSync('chat_selection') : null) || {};
+    const modelIndex = this.data.modelOptions.findIndex((item) => item.id === savedSelection.model);
+    const effortIndex = this.data.effortOptions.findIndex((item) => item.id === savedSelection.reasoningEffort);
+    this.setData({ modelIndex: modelIndex < 0 ? 0 : modelIndex, effortIndex: effortIndex < 0 ? 0 : effortIndex });
     const windowInfo = wx.getWindowInfo ? wx.getWindowInfo() : { statusBarHeight: 20, windowHeight: 812 };
     const windowHeight = windowInfo.windowHeight || 812;
     const marketId = options.market || 'a_share';
@@ -87,17 +98,14 @@ Page({
         thinkingLines: [],
       };
       this.setData({ messages: [welcome], createdAt: nowISO() }, this.updateRegenerateAnchor);
-      this.persistConversation([welcome]);
-    }
-
-    if (!this.data.backendConversationId) {
-      await this.ensureBackendConversation();
     }
   },
 
   onShow() {
-    this.setData({ keyboardHeight: 0 });
+    this.setData({ keyboardHeight: 0, guest: !getApp().isAuthenticated() });
   },
+
+  goLogin() { wx.navigateTo({ url: '/pages/login/login' }); },
 
   onHide() {
     this.setData({ keyboardHeight: 0 });
@@ -115,7 +123,6 @@ Page({
       const resp = await createConversation(this.data.market.id, `${this.data.market.displayName} Conversation`);
       const backendId = Number(resp.id || 0);
       this.setData({ backendConversationId: backendId });
-      this.persistConversation(this.data.messages);
       return backendId;
     } catch (error) {
       this.setData({ errorMessage: error.message || '会话初始化失败' });
@@ -130,6 +137,24 @@ Page({
 
   onInput(e) {
     this.setData({ inputText: e.detail.value || '' });
+  },
+
+  onModelChange(e) {
+    const modelIndex = Number(e.detail.value);
+    this.setData({ modelIndex }, () => this.saveChatSelection());
+  },
+
+  onEffortChange(e) {
+    const effortIndex = Number(e.detail.value);
+    this.setData({ effortIndex }, () => this.saveChatSelection());
+  },
+
+  chatSelection() {
+    return { model: this.data.modelOptions[this.data.modelIndex].id, reasoningEffort: this.data.effortOptions[this.data.effortIndex].id };
+  },
+
+  saveChatSelection() {
+    if (wx.setStorageSync) wx.setStorageSync('chat_selection', this.chatSelection());
   },
 
   onKeyboardHeightChange(e) {
@@ -153,8 +178,9 @@ Page({
     const content = (this.data.inputText || '').trim();
     if (!content || this.data.isLoading) return;
 
+    this.setData({ isLoading: true, errorMessage: '' });
     const backendConversationId = await this.ensureBackendConversation();
-    if (!backendConversationId) return;
+    if (!backendConversationId) { this.setData({ isLoading: false }); return; }
 
     const userMessage = {
       id: createId(),
@@ -190,6 +216,7 @@ Page({
     });
 
     this.streamTask = sendStreamMessage(backendConversationId, content, {
+      ...this.chatSelection(),
       onChunk: (chunk) => this.handleStreamChunk(streamingId, chunk),
       onDone: () => this.finishStreaming(streamingId),
       onError: (error) => this.failStreaming(streamingId, error),
@@ -197,35 +224,71 @@ Page({
   },
 
   handleStreamChunk(streamingId, chunk) {
-    const messages = [...this.data.messages];
-    const idx = messages.findIndex((m) => m.id === streamingId);
+    const idx = this.data.messages.findIndex((m) => m.id === streamingId);
     if (idx < 0) return;
 
-    const target = { ...messages[idx] };
+    const current = this.pendingStreamTarget && this.pendingStreamTarget.id === streamingId
+      ? this.pendingStreamTarget
+      : { ...this.data.messages[idx] };
+
     if (chunk.type === 'thought') {
       const lines = (chunk.content || '')
         .split('\n')
         .map((line) => line.trim())
         .filter(Boolean);
 
-      const thinkingLines = [...(target.thinkingLines || [])];
+      const thinkingLines = [...(current.thinkingLines || [])];
       lines.forEach((line) => {
         if (thinkingLines.length >= 4) return;
         if (thinkingLines[thinkingLines.length - 1] !== line) {
           thinkingLines.push(line);
         }
       });
-      target.thinkingLines = thinkingLines;
+      current.thinkingLines = thinkingLines;
     } else {
-      target.content = `${target.content || ''}${chunk.content || ''}`;
+      current.content = `${current.content || ''}${chunk.content || ''}`;
     }
 
-    messages[idx] = target;
-    this.setData({ messages }, () => this.scrollToBottom());
+    this.pendingStreamTarget = current;
+    this.pendingStreamIdx = idx;
+
+    if (typeof setTimeout === 'function') {
+      if (!this.streamFlushTimer) {
+        this.streamFlushTimer = setTimeout(() => this.flushStreamChunk(), 60);
+      }
+    } else {
+      this.flushStreamChunk();
+    }
+  },
+
+  flushStreamChunk() {
+    if (this.streamFlushTimer && typeof clearTimeout === 'function') {
+      clearTimeout(this.streamFlushTimer);
+      this.streamFlushTimer = null;
+    }
+    if (!this.pendingStreamTarget) return;
+    const idx = this.pendingStreamIdx;
+    const target = this.pendingStreamTarget;
+    this.pendingStreamTarget = null;
+    if (idx < 0 || !this.data.messages[idx] || this.data.messages[idx].id !== target.id) return;
+
+    const nextContent = target.content || '';
+    const nextThinking = target.thinkingLines || [];
+    this.data.messages[idx].content = nextContent;
+    this.data.messages[idx].thinkingLines = nextThinking;
+
+    this.setData(
+      {
+        [`messages[${idx}].content`]: nextContent,
+        [`messages[${idx}].thinkingLines`]: nextThinking,
+      },
+      () => this.scrollToBottom()
+    );
   },
 
   finishStreaming(streamingId) {
     if (this.currentStreamingId !== streamingId) return;
+    this.flushStreamChunk();
 
     const messages = [...this.data.messages];
     const idx = messages.findIndex((m) => m.id === streamingId);
@@ -256,7 +319,7 @@ Page({
     this.currentStreamingId = '';
   },
 
-  onRegenerate() {
+  async onRegenerate() {
     if (this.data.isLoading) return;
 
     const messages = [...this.data.messages];
@@ -270,10 +333,22 @@ Page({
       }
     }
 
-    this.setData({ messages }, () => {
+    this.setData({ isLoading: true, errorMessage: '' });
+    const backendConversationId = await this.ensureBackendConversation();
+    if (!backendConversationId) { this.setData({ isLoading: false }); return; }
+    const streamingId = createId();
+    messages.push({ id: streamingId, role: 'assistant', content: '', timestamp: nowISO(), isStreaming: true, thinkingLines: [] });
+    this.currentStreamingId = streamingId;
+    this.setData({ messages, isLoading: true, errorMessage: '' }, () => {
       this.persistConversation(messages);
       this.updateRegenerateAnchor();
-      this.setData({ inputText: lastUser.content }, () => this.sendMessage());
+      this.scrollToBottom();
+    });
+    this.streamTask = sendStreamMessage(backendConversationId, lastUser.content, {
+      ...this.chatSelection(),
+      onChunk: (chunk) => this.handleStreamChunk(streamingId, chunk),
+      onDone: () => this.finishStreaming(streamingId),
+      onError: (error) => this.failStreaming(streamingId, error),
     });
   },
 
@@ -295,8 +370,8 @@ Page({
             isStreaming: false,
             thinkingLines: [],
           };
-          this.setData({ messages: [welcome], errorMessage: '' }, () => {
-            this.persistConversation([welcome]);
+          if (this.data.conversationId) removeConversationById(this.data.conversationId);
+          this.setData({ messages: [welcome], conversationId: '', backendConversationId: 0, createdAt: nowISO(), errorMessage: '' }, () => {
             this.updateRegenerateAnchor();
             this.scrollToBottom();
           });
@@ -319,6 +394,7 @@ Page({
   },
 
   persistConversation(messages) {
+    if (!messages.some((m) => m.role === 'user')) return;
     const id = this.data.conversationId || createId();
     const firstUser = messages.find((m) => m.role === 'user');
     const title = firstUser ? generateTitle(firstUser.content) : '';
@@ -344,4 +420,4 @@ Page({
       this.setData({ scrollIntoView: 'msg-bottom' });
     });
   },
-});
+}));

@@ -1,7 +1,6 @@
 import { FormEvent, PointerEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { WatchlistPanel } from "./WatchlistPanel";
 import { AccountsPanel } from "./AccountsPanel";
-import { AccountCard } from "./AccountCard";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { RoundtableIcon, RoundtableView } from "./RoundtableView";
 import { roundtableAgents, roundtableWelcome } from "./research";
@@ -11,12 +10,16 @@ import { mergeQuoteRows, quoteCurrency, quoteTimeLabel, quoteStatusLabel } from 
 import { quoteProductIdentity, quoteProductQuery } from "./quote-product";
 import { formatMarketNumber } from "./number-format";
 import { SessionCache } from "./session-cache";
+import { tokenIsActive } from "./auth-session";
 import { StockWatchlistButton } from "./StockWatchlistButton";
 import { applyWatchlistChange, watchlistState } from "./watchlist-state";
 import { enterStock, leaveStock, stockBackLabel } from "./stock-navigation";
 import type { StockOrigin, WorkspaceView } from "./stock-navigation";
 import { createConversationDraft, hasUserMessage } from "./conversation-history";
 import { useAccountHistory } from "./useAccountHistory";
+import { LoginPage } from "./LoginPage";
+import type { AuthUser } from "./LoginPage";
+
 import type { Message, SavedConversation } from "./conversation-history";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -37,6 +40,7 @@ import {
   Layers3,
   Loader2,
   MessageCircle,
+  Moon,
   Newspaper,
   Radio,
   Search,
@@ -44,6 +48,7 @@ import {
   Settings,
   ShieldCheck,
   Sparkles,
+  Sun,
   Trash2,
   TrendingDown,
   TrendingUp,
@@ -52,10 +57,11 @@ import {
   Zap
 } from "lucide-react";
 
-const DEFAULT_API_BASE = "http://119.91.58.30";
+const DEFAULT_API_BASE = import.meta.env.VITE_API_BASE_URL?.trim() || (import.meta.env.PROD ? window.location.origin : "http://localhost:8080");
 
 type Tab = "home" | "accounts" | "watchlist" | "chat" | "profile";
-type View = WorkspaceView;
+type View = WorkspaceView | "login";
+
 export type MarketId = "a_share" | "us_stock" | "hk_stock" | "crypto";
 type KLinePeriod = "5m" | "15m" | "30m" | "1h" | "4h" | "1d" | "1w";
 
@@ -67,7 +73,6 @@ export type Market = {
   description: string;
   scope: string[];
   welcome: string;
-  colors: [string, string];
   icon: LucideIcon;
   featured: string[];
 };
@@ -171,7 +176,6 @@ const markets: Market[] = [
     scope: ["个股拆解", "行业轮动", "政策解读", "技术形态"],
     welcome:
       "你好！我是你的 A 股投资分析助手。\n\n我可以帮你分析个股、行业趋势、技术形态、基本面数据以及政策影响。\n\n有什么想聊的？",
-    colors: ["#E95555", "#FF8A8A"],
     icon: BarChart3,
     featured: ["600519", "300750", "000858"]
   },
@@ -184,7 +188,6 @@ const markets: Market[] = [
     scope: ["财报解读", "宏观因子", "成长股", "估值比较"],
     welcome:
       "Hi！我是你的美股投资分析助手。\n\n我可以帮你研究美股个股、解读财报、分析宏观经济数据以及美联储政策影响。\n\n想聊哪只股票？",
-    colors: ["#4A90E2", "#7BB7FF"],
     icon: CircleDollarSign,
     featured: ["AAPL", "NVDA", "TSLA"]
   },
@@ -196,7 +199,6 @@ const markets: Market[] = [
     description: "跟踪港股行情，结合公司财报与估值研究。",
     scope: ["港股研究", "财报解读", "行情跟踪", "估值比较"],
     welcome: "你好！我是你的港股投资分析助手。可以帮你研究香港上市公司、公司财报与宏观风险。行情来自 Bitget，按接口返回的币种报价。",
-    colors: ["#8B5CF6", "#C4B5FD"],
     icon: Building2,
     featured: ["00700", "01810", "00992"]
   },
@@ -209,7 +211,6 @@ const markets: Market[] = [
     scope: ["趋势结构", "链上数据", "DeFi", "风险控制"],
     welcome:
       "你好！我是你的加密货币分析助手。\n\n我可以分析 BTC/ETH 走势、合约机会、链上数据、DeFi 协议以及加密市场结构。\n\n有什么想分析的？",
-    colors: ["#F59E0B", "#F97316"],
     icon: Bitcoin,
     featured: ["BTC", "ETH", "SOL"]
   }
@@ -224,7 +225,9 @@ const promptDeck: Record<MarketId, string[]> = {
 
 const storage = {
   apiBase: "wiseinvest.apiBase",
-  token: "wiseinvest.token"
+  token: "wiseinvest.token",
+  theme: "wiseinvest.theme"
+
 };
 
 function uid() {
@@ -299,7 +302,7 @@ async function fetchKline(apiBase: string, marketId: MarketId, code: string, per
   );
 }
 
-async function fetchAnalysis(apiBase: string, stock: StockQuote, marketId: MarketId, signal?: AbortSignal) {
+async function fetchAnalysis(apiBase: string, token: string, stock: StockQuote, marketId: MarketId, signal?: AbortSignal) {
   const product = quoteProductIdentity(stock);
   // The cache-only endpoint has no product identity; avoid reusing a stock's
   // analysis for a different Bitget trading product.
@@ -309,7 +312,7 @@ async function fetchAnalysis(apiBase: string, stock: StockQuote, marketId: Marke
       if (cached.cached && cached.analysis?.detail) return cached.analysis;
     } catch (err) { if (signal?.aborted) throw err; }
   }
-  return requestJson<AnalysisResponse>(apiBase, "/api/v1/stocks/analysis/enhance", "", {
+  return requestJson<AnalysisResponse>(apiBase, "/api/v1/stocks/analysis/enhance", token, {
     method: "POST",
     signal,
     body: JSON.stringify({
@@ -347,16 +350,20 @@ async function streamMessage(
   token: string,
   conversationId: number,
   content: string,
-  onChunk: (chunk: { type?: string; content?: string; error?: string }) => void
+  model: string,
+  reasoningEffort: string,
+  onChunk: (chunk: { type?: string; content?: string; error?: string }) => void,
+  signal?: AbortSignal
 ) {
   const res = await fetch(`${apiBase}/api/v1/messages/stream`, {
     method: "POST",
+    signal,
     headers: {
       "Content-Type": "application/json",
       Accept: "text/event-stream",
       Authorization: `Bearer ${token}`
     },
-    body: JSON.stringify({ conversation_id: conversationId, content })
+    body: JSON.stringify({ conversation_id: conversationId, content, model, reasoning_effort: reasoningEffort })
   });
 
   if (!res.ok || !res.body) {
@@ -365,23 +372,42 @@ async function streamMessage(
   }
 
   const reader = res.body.getReader();
-  const decoder = new TextDecoder();
+  const decoder = new TextDecoder("utf-8");
   let buffer = "";
 
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop() ?? "";
-
-    for (const line of lines) {
-      if (!line.startsWith("data: ")) continue;
-      const payload = line.slice(6).trim();
+  const processLines = (lines: string[]) => {
+    for (const rawLine of lines) {
+      const line = rawLine.replace(/\r$/, "");
+      if (!line.startsWith("data:")) continue;
+      const payload = line.slice(5).trim();
       if (!payload || payload === "[DONE]") continue;
-      onChunk(JSON.parse(payload));
+      let parsed: { type?: string; content?: string; error?: string };
+      try {
+        parsed = JSON.parse(payload);
+      } catch {
+        // Skip malformed SSE line rather than aborting the whole stream.
+        continue;
+      }
+      onChunk(parsed);
     }
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      processLines(lines);
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      processLines(buffer.split("\n"));
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
   }
 }
 
@@ -499,7 +525,7 @@ const stockKlineCache = new SessionCache<KLinePoint[]>(80);
 const stockAnalysisCache = new SessionCache<AnalysisResponse>(40);
 const stockNewsCache = new SessionCache<NewsItem[]>(40);
 
-function useStockDetail(apiBase: string, market: Market, stock: StockQuote | null, period: KLinePeriod) {
+function useStockDetail(apiBase: string, token: string, market: Market, stock: StockQuote | null, period: KLinePeriod) {
   const cacheKey = JSON.stringify([apiBase, market.id, stock?.id, stock?.source, stock?.provider_symbol, stock?.product_type]);
   const klineKey = `${cacheKey}:${period}`;
   const activeKlineKey = useRef(klineKey); activeKlineKey.current = klineKey;
@@ -556,7 +582,7 @@ function useStockDetail(apiBase: string, market: Market, stock: StockQuote | nul
     if (cached && Date.now() - cached.updatedAt < 300000 && analysisRevision === 0) { setAnalysisLoading(false); return; }
     setAnalysisLoading(true);
 
-    fetchAnalysis(apiBase, stock, market.id, controller.signal)
+    fetchAnalysis(apiBase, token, stock, market.id, controller.signal)
       .then((result) => {
         if (!cancelled) { stockAnalysisCache.set(cacheKey, result); setAnalysis(result); }
       })
@@ -570,7 +596,7 @@ function useStockDetail(apiBase: string, market: Market, stock: StockQuote | nul
       });
 
     return () => { cancelled = true; controller.abort(); };
-  }, [cacheKey, analysisRevision]);
+  }, [cacheKey, token, analysisRevision]);
 
   useEffect(() => {
     if (!stock) return;
@@ -649,14 +675,25 @@ function usePreventPageZoom() {
 }
 
 export function App() {
-  const [view, setView] = useState<View>("home");
+  const [theme, setTheme] = useState<"light" | "dark">(() => localStorage.getItem(storage.theme) === "dark" ? "dark" : "light");
+  const [view, setView] = useState<View>(() => tokenIsActive(localStorage.getItem(storage.token) || "") ? "home" : "login");
   const [watchlistVisited, setWatchlistVisited] = useState(false);
   const [visitedMarkets, setVisitedMarkets] = useState<MarketId[]>([]);
   const [chatVisited, setChatVisited] = useState(false);
   const [accountsVisited, setAccountsVisited] = useState(false);
-  const [apiBase, setApiBase] = useState(() => localStorage.getItem(storage.apiBase) || DEFAULT_API_BASE);
-  const [token, setToken] = useState(() => localStorage.getItem(storage.token) || "");
+  const [apiBase, setApiBaseState] = useState(() =>
+    import.meta.env.PROD ? DEFAULT_API_BASE : (localStorage.getItem(storage.apiBase) || DEFAULT_API_BASE)
+  );
+  const setApiBase = (next: string) => {
+    if (import.meta.env.PROD) return;
+    setApiBaseState(next);
+  };
+  const [token, setToken] = useState(() => { const saved = localStorage.getItem(storage.token) || ""; return tokenIsActive(saved) ? saved : ""; });
+  const lastSessionRefresh = useRef(0);
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [afterLoginView, setAfterLoginView] = useState<WorkspaceView>("home");
   const { conversations, setConversations, historyScope } = useAccountHistory(apiBase, token);
+
   const [conversationDraft, setConversationDraft] = useState<SavedConversation | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [activeMarketId, setActiveMarketId] = useState<MarketId>("a_share");
@@ -680,6 +717,11 @@ export function App() {
   usePreventPageZoom();
 
   useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem(storage.theme, theme);
+  }, [theme]);
+
+  useLayoutEffect(() => {
     window.scrollTo(0, restoreScroll.current ?? 0); restoreScroll.current = null;
   }, [view, activeMarketId, activeStock?.id, activeStock?.provider_symbol, stockTrail.length]);
   useEffect(() => { if (view === "watchlist") setWatchlistVisited(true); }, [view]);
@@ -690,7 +732,9 @@ export function App() {
   }, [view, activeMarketId]);
 
   useEffect(() => {
-    localStorage.setItem(storage.apiBase, apiBase);
+    if (!import.meta.env.PROD) {
+      localStorage.setItem(storage.apiBase, apiBase);
+    }
   }, [apiBase]);
 
   useEffect(() => {
@@ -698,6 +742,51 @@ export function App() {
   }, [token]);
 
   useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    const refresh = () => {
+      if (document.visibilityState !== "visible") return;
+      if (!tokenIsActive(token)) { setToken(""); setView("login"); return; }
+      if (Date.now() - lastSessionRefresh.current < 24 * 60 * 60 * 1000) return;
+      lastSessionRefresh.current = Date.now();
+      fetch(`${apiBase}/api/v1/auth/refresh`, { method: "POST", headers: { Authorization: `Bearer ${token}` } })
+        .then(async response => {
+          if (cancelled) return;
+          if (response.status === 401) { setToken(""); setView("login"); return; }
+          if (!response.ok) { lastSessionRefresh.current = 0; return; }
+          const result = await response.json() as { token?: string; user?: AuthUser };
+          if (!cancelled && result.token && result.user) { setToken(result.token); setUser(result.user); }
+        }).catch(() => { lastSessionRefresh.current = 0; });
+    };
+    refresh();
+    document.addEventListener("visibilitychange", refresh);
+    const timer = window.setInterval(refresh, 60 * 60 * 1000);
+    return () => { cancelled = true; document.removeEventListener("visibilitychange", refresh); window.clearInterval(timer); };
+  }, [apiBase, token]);
+
+  useEffect(() => {
+    if (!token) {
+      setUser(null);
+      return;
+    }
+    let cancelled = false;
+    fetch(`${apiBase}/api/v1/auth/me`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(async (response) => {
+        if (cancelled) return;
+        if (response.status === 401) {
+          setToken(""); setUser(null); setConversationDraft(null); setActiveId(null); setView("login");
+          return;
+        }
+        if (!response.ok) return;
+        const profile = await response.json() as AuthUser;
+        if (!cancelled) setUser(profile);
+      })
+      .catch(() => { /* Keep the session during temporary network failures. */ });
+    return () => { cancelled = true; };
+  }, [apiBase, token]);
+
+  useEffect(() => {
+
     healthCheck(apiBase).then(setIsOnline);
   }, [apiBase]);
 
@@ -709,7 +798,7 @@ export function App() {
 
   const openStock = (market: Market, stock: StockQuote) => {
     if (view === "stock" && activeMarketId === market.id && activeStock?.id === stock.id && activeStock?.provider_symbol === stock.provider_symbol && activeStock?.product_type === stock.product_type) return;
-    setStockTrail(previous => enterStock(previous, { view, marketId: activeMarketId, stock: activeStock, scrollY: window.scrollY }));
+    setStockTrail(previous => enterStock(previous, { view: view as WorkspaceView, marketId: activeMarketId, stock: activeStock, scrollY: window.scrollY }));
     setActiveMarketId(market.id);
     setActiveStock(stock);
     setView("stock");
@@ -762,6 +851,21 @@ export function App() {
     }
   };
 
+  const openLogin = () => {
+    setAfterLoginView(view === "login" ? "home" : view);
+    setView("login");
+  };
+
+  if (view === "login") {
+    return <LoginPage apiBase={apiBase} theme={theme} onToggleTheme={() => setTheme(theme === "dark" ? "light" : "dark")} onBack={() => setView(afterLoginView)} onSuccess={(result) => {
+      setConversationDraft(null);
+      setActiveId(null);
+      setUser(result.user);
+      setToken(result.token);
+      setView(afterLoginView);
+    }} />;
+  }
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -803,10 +907,13 @@ export function App() {
       <main className="main">
         <TopBar
           key={`${view}:${activeMarketId}:${activeStock?.id ?? ""}:${activeStock?.provider_symbol ?? ""}:${activeId ?? ""}:${apiBase}`}
-          pageTitle={{home:"总览",accounts:"实体账户",watchlist:"自选列表",chat:"AI 分析",profile:"设置",market:activeMarket.displayName,stock:activeStock?.name ?? "个股详情"}[view]}
+          pageTitle={{home:"总览",accounts:"实体账户",watchlist:"自选列表",chat:"AI 分析",profile:"设置",market:activeMarket.displayName,stock:activeStock?.name ?? "个股详情",login:"登录"}[view]}
           apiBase={apiBase}
           isOnline={isOnline}
           token={token}
+          theme={theme}
+          onToggleTheme={() => setTheme(theme === "dark" ? "light" : "dark")}
+          onOpenAccount={() => token ? setView("profile") : openLogin()}
           onOpenSettings={() => setView("profile")}
           onOpenStock={openStock}
         />
@@ -826,17 +933,18 @@ export function App() {
               setDraftPrompt("");
               setView("chat");
             }}
-            onNeedToken={() => setView("profile")}
+            onNeedToken={openLogin}
           />
         </div>
 
         {(accountsVisited || view === "accounts") && <div hidden={view !== "accounts"}>
-          <AccountsPanel key={`${apiBase}:${token}`} isActive={view === "accounts"} apiBase={apiBase} token={token} markets={markets} onOpenStock={openStock} onNeedToken={() => setView("profile")} />
+          <AccountsPanel key={`${apiBase}:${token}`} isActive={view === "accounts"} apiBase={apiBase} token={token} markets={markets} onOpenStock={openStock} onNeedToken={openLogin} />
         </div>}
 
         {(watchlistVisited || view === "watchlist") && <div hidden={view !== "watchlist"}>
-          <WatchlistPanel key={`${apiBase}:${token}`} isActive={view === "watchlist"} apiBase={apiBase} token={token} markets={markets} onOpenStock={openStock} onNeedToken={() => setView("profile")} />
+          <WatchlistPanel key={`${apiBase}:${token}`} isActive={view === "watchlist"} apiBase={apiBase} token={token} markets={markets} onOpenStock={openStock} onNeedToken={openLogin} />
         </div>}
+
 
         {markets.filter(market => visitedMarkets.includes(market.id) || (view === "market" && activeMarketId === market.id)).map(market => <div key={`${apiBase}:${token}:${market.id}`} hidden={view !== "market" || activeMarketId !== market.id}>
           <MarketPanel
@@ -849,7 +957,8 @@ export function App() {
             onBack={() => setView("home")}
             onOpenStock={(stock) => openStock(market, stock)}
             onOpenAgent={() => openAgentChat(market)}
-            onNeedToken={() => setView("profile")}
+            onNeedToken={openLogin}
+
           />
         </div>)}
 
@@ -887,7 +996,7 @@ export function App() {
             onOpenRoundtable={openRoundtable}
             onDelete={deleteConversation}
             onUpdate={updateConversation}
-            onNeedToken={() => setView("profile")}
+            onNeedToken={openLogin}
           />
         </div>}
 
@@ -895,9 +1004,18 @@ export function App() {
           <ProfilePanel
             apiBase={apiBase}
             token={token}
+            user={user}
             isOnline={isOnline}
             onApiBaseChange={setApiBase}
-            onTokenChange={setToken}
+            onLogin={openLogin}
+            onAuthUpdate={(result) => { setToken(result.token); setUser(result.user); }}
+            onLogout={() => {
+              setToken("");
+              setUser(null);
+              setConversationDraft(null);
+              setActiveId(null);
+              setView("login");
+            }}
             onRefreshHealth={() => healthCheck(apiBase).then(setIsOnline)}
           />
         )}
@@ -919,6 +1037,9 @@ function TopBar({
   apiBase,
   isOnline,
   token,
+  theme,
+  onToggleTheme,
+  onOpenAccount,
   onOpenSettings,
   onOpenStock
 }: {
@@ -926,6 +1047,9 @@ function TopBar({
   apiBase: string;
   isOnline: boolean | null;
   token: string;
+  theme: "light" | "dark";
+  onToggleTheme: () => void;
+  onOpenAccount: () => void;
   onOpenSettings: () => void;
   onOpenStock: (market: Market, stock: StockQuote) => void;
 }) {
@@ -1031,7 +1155,8 @@ function TopBar({
       </form>
       <div className="topbar-actions">
         <span className={`connection-indicator ${isOnline ? "online" : ""}`}><i />{isOnline === null ? "连接中" : isOnline ? "数据已连接" : "连接待恢复"}</span>
-        <button className="topbar-account" aria-label={token ? "我的账户" : "登录账户"} onClick={onOpenSettings}><UserCircle size={18}/><span>{token ? "我的账户" : "登录账户"}</span></button>
+        <button type="button" className="theme-toggle" onClick={onToggleTheme} aria-label={theme === "dark" ? "切换到浅色模式" : "切换到深色模式"} title={theme === "dark" ? "浅色模式" : "深色模式"}>{theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}</button>
+        <button className="topbar-account" aria-label={token ? "我的账户" : "登录账户"} onClick={onOpenAccount}><UserCircle size={18}/><span>{token ? "我的账户" : "登录账户"}</span></button>
         <button className="icon-button" onClick={onOpenSettings} aria-label="打开设置">
           <Settings size={18} />
         </button>
@@ -1061,35 +1186,13 @@ function HomePanel({
   onOpenConversation: (id: string) => void;
   onNeedToken: () => void;
 }) {
-  const leadingQuote = markets
-    .flatMap((market) => marketPulse.indices[market.id].map((quote) => ({ market, quote })))
-    .sort((a, b) => Math.abs(b.quote.change_percent) - Math.abs(a.quote.change_percent))[0];
-
   return (
     <section className="workspace home-workspace">
-      <div className="hero-panel">
-        <div>
-          <p className="eyebrow">市场 · 研究 · 决策</p>
-          <h2>看清市场，从容决策。</h2>
-          <p className="hero-copy">
-            关注你的市场、自选与持仓，让每一次研究更有依据。
-          </p>
-        </div>
-        <div className="hero-metrics">
-          <Metric label="覆盖市场" value="4" sub="A 股 / 美股 / 港股 / Crypto" />
-          <Metric label="分析会话" value={String(conversations.length)} sub="本地工作记录" />
-          <Metric
-            label="焦点波动"
-            value={leadingQuote ? `${formatPercent(leadingQuote.quote.change_percent)}` : "--"}
-            sub={leadingQuote ? `${leadingQuote.market.displayName} · ${leadingQuote.quote.short_name ?? leadingQuote.quote.name}` : "等待行情"}
-            negative={leadingQuote ? leadingQuote.quote.change_percent < 0 : false}
-          />
-        </div>
-      </div>
+      <div className="hero-panel"><div><p className="eyebrow">{new Date().toLocaleDateString("zh-CN", { month: "long", day: "numeric", weekday: "long" })}</p><h2>研究</h2></div></div>
 
       <div className="dashboard-grid">
         <div className="main-column">
-          <SectionHeader title="全球市场" subtitle="各市场代表标的与最新行情" />
+          <SectionHeader title="市场" />
           <div className="market-matrix">
             {markets.map((market) => (
               <MarketDeskCard
@@ -1103,7 +1206,7 @@ function HomePanel({
             ))}
           </div>
 
-          <SectionHeader title="自选列表" subtitle="点击个股直接进入个股分析页面" />
+          <SectionHeader title="自选" />
           {!token && (
             <div className="auth-callout">
               <KeyRound size={18} />
@@ -1127,22 +1230,8 @@ function HomePanel({
         </div>
 
         <aside className="insight-column">
-          <DecisionPanel leadingQuote={leadingQuote} conversations={conversations.length} />
-
           <section className="surface-card">
-            <SectionHeader title="快速研究" subtitle="选择一个市场，开始分析" compact />
-            <div className="prompt-stack">
-              {markets.map((market) => (
-                <button key={market.id} onClick={() => onOpenMarket(market)}>
-                  <MarketIcon market={market} small />
-                  <span>{market.displayName} 市场研究</span>
-                </button>
-              ))}
-            </div>
-          </section>
-
-          <section className="surface-card">
-            <SectionHeader title="最近对话" subtitle="继续未完成的分析" compact />
+            <SectionHeader title="最近研究" compact />
             <RecentList conversations={conversations} onOpenConversation={onOpenConversation} />
           </section>
         </aside>
@@ -1242,8 +1331,9 @@ function MarketPanel({
           {!token && (
             <div className="auth-callout">
               <KeyRound size={18} />
-              <span>登录后即可读取你的自选股。</span>
-              <button onClick={onNeedToken}>去设置</button>
+              <span>登录后即可同步你的自选列表。</span>
+              <button onClick={onNeedToken}>去登录</button>
+
             </div>
           )}
           <StockTable
@@ -1358,7 +1448,7 @@ function StockDetailPanel({
     if (!availablePeriods.includes(selectedPeriod)) setSelectedPeriod("1d");
   }, [availablePeriods, selectedPeriod]);
 
-  const detail = useStockDetail(apiBase, market, stock, selectedPeriod);
+  const detail = useStockDetail(apiBase, token, market, stock, selectedPeriod);
   const display = detail.quote ?? stock;
 
   return (
@@ -1430,7 +1520,7 @@ function StockDetailPanel({
           </section>
 
           <StockDeepResearch key={`${apiBase}:${market.id}:${stock.id}:${stock.provider_symbol || ""}`} stock={display} period={kLinePeriodLabels[selectedPeriod]} candles={detail.kline} loading={detail.loading && !detail.kline.length} analysis={detail.analysis} analysisLoading={detail.analysisLoading} error={detail.analysisError} onReload={detail.reloadAnalysis} onAskAI={onAskAI} onAskRoundtable={onAskRoundtable} />
-          <StockNews key={`${apiBase}:${market.id}:${stock.id}`} apiBase={apiBase} stock={display} market={market.id} news={detail.news} loading={detail.newsLoading} error={detail.newsError} onReload={detail.reloadNews} onAskAI={onAskAI} />
+          <StockNews key={`${apiBase}:${market.id}:${stock.id}`} apiBase={apiBase} token={token} stock={display} market={market.id} news={detail.news} loading={detail.newsLoading} error={detail.newsError} onReload={detail.reloadNews} onAskAI={onAskAI} />
         </div>
 
         <aside className="insight-column">
@@ -1676,6 +1766,16 @@ function ConversationView({
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const streamAbortRef = useRef<AbortController | null>(null);
+  const chatModel = conversation.chatModel ?? "deepseek-flash";
+  const reasoningEffort = conversation.reasoningEffort ?? "none";
+
+  useEffect(() => {
+    return () => {
+      streamAbortRef.current?.abort();
+      streamAbortRef.current = null;
+    };
+  }, [conversation.id]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -1690,7 +1790,8 @@ function ConversationView({
     const text = input.trim();
     if (!text || isLoading) return;
     if (!token) {
-      setError("请先登录后再开始对话。");
+      setError("请先登录，再开始对话。");
+
       onNeedToken();
       return;
     }
@@ -1710,12 +1811,26 @@ function ConversationView({
     };
     onUpdate(next);
 
+    streamAbortRef.current?.abort();
+    const controller = new AbortController();
+    streamAbortRef.current = controller;
+    let flushTimer: number | null = null;
+    const flushUpdate = () => {
+      if (flushTimer !== null) {
+        window.clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+      if (!controller.signal.aborted) {
+        onUpdate(next);
+      }
+    };
+
     try {
       const backendId = next.backendId ?? (await createConversation(apiBase, token, market)).id;
       next = { ...next, backendId };
       onUpdate(next);
 
-      await streamMessage(apiBase, token, backendId, text, (chunk) => {
+      await streamMessage(apiBase, token, backendId, text, chatModel, reasoningEffort, (chunk) => {
         if (chunk.error) throw new Error(chunk.error);
         next = {
           ...next,
@@ -1729,14 +1844,25 @@ function ConversationView({
             return { ...message, content: message.content + (chunk.content ?? "") };
           })
         };
-        onUpdate(next);
-      });
+        if (flushTimer === null) {
+          flushTimer = window.setTimeout(flushUpdate, 50);
+        }
+      }, controller.signal);
+      flushUpdate();
     } catch (err) {
+      if (flushTimer !== null) {
+        window.clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+      if (controller.signal.aborted) return;
       setError(err instanceof Error ? err.message : "发送失败");
       next = { ...next, messages: next.messages.filter((message) => message.id !== assistantId) };
       onUpdate(next);
     } finally {
-      setIsLoading(false);
+      if (streamAbortRef.current === controller) {
+        streamAbortRef.current = null;
+        setIsLoading(false);
+      }
     }
   };
 
@@ -1748,7 +1874,8 @@ function ConversationView({
           <h2>{market.title}</h2>
           <p>{market.subtitle} · {conversation.backendId ? `Session #${conversation.backendId}` : "Local draft"}</p>
         </div>
-        <Badge tone={token ? "green" : "muted"}>{token ? "已登录" : "请登录"}</Badge>
+        <Badge tone={token ? "green" : "muted"}>{token ? "已登录" : "登录后可对话"}</Badge>
+
       </header>
 
       <div className="messages">
@@ -1773,21 +1900,39 @@ function ConversationView({
 
       {error && <div className="error-banner">{error}</div>}
 
-      <form className="composer" onSubmit={send}>
-        <textarea
-          value={input}
-          onChange={(event) => {
-            setInput(event.target.value);
-            onDraftPromptChange(event.target.value);
-          }}
-          placeholder={`向 ${market.title} 提问，例如：${promptDeck[market.id][0]}`}
-          rows={1}
-          disabled={isLoading}
-        />
-        <button disabled={!input.trim() || isLoading}>
-          {isLoading ? <Loader2 className="spin" size={22} /> : <Send size={22} />}
-        </button>
-      </form>
+      <div className="chat-compose-area">
+        <div className="chat-model-controls" aria-label="聊天模型设置">
+          <label>模型
+            <select aria-label="选择聊天模型" value={chatModel} disabled={isLoading} onChange={(event) => onUpdate({ ...conversation, chatModel: event.target.value as SavedConversation["chatModel"] })}>
+              <option value="deepseek-flash">DeepSeek Flash</option>
+              <option value="deepseek-v4-pro">DeepSeek V4 Pro</option>
+            </select>
+          </label>
+          <label>思考
+            <select aria-label="选择思考强度" value={reasoningEffort} disabled={isLoading} onChange={(event) => onUpdate({ ...conversation, reasoningEffort: event.target.value as SavedConversation["reasoningEffort"] })}>
+              <option value="none">关闭</option>
+              <option value="low">低</option>
+              <option value="high">高</option>
+              <option value="max">Max</option>
+            </select>
+          </label>
+        </div>
+        <form className="composer" onSubmit={send}>
+          <textarea
+            value={input}
+            onChange={(event) => {
+              setInput(event.target.value);
+              onDraftPromptChange(event.target.value);
+            }}
+            placeholder={`向 ${market.title} 提问，例如：${promptDeck[market.id][0]}`}
+            rows={1}
+            disabled={isLoading}
+          />
+          <button disabled={!input.trim() || isLoading}>
+            {isLoading ? <Loader2 className="spin" size={22} /> : <Send size={22} />}
+          </button>
+        </form>
+      </div>
     </div>
   );
 }
@@ -1795,16 +1940,22 @@ function ConversationView({
 function ProfilePanel({
   apiBase,
   token,
+  user,
   isOnline,
   onApiBaseChange,
-  onTokenChange,
+  onLogin,
+  onAuthUpdate,
+  onLogout,
   onRefreshHealth
 }: {
   apiBase: string;
   token: string;
+  user: AuthUser | null;
   isOnline: boolean | null;
   onApiBaseChange: (value: string) => void;
-  onTokenChange: (value: string) => void;
+  onLogin: () => void;
+  onAuthUpdate: (result: { token: string; user: AuthUser }) => void;
+  onLogout: () => void;
   onRefreshHealth: () => void;
 }) {
   return (
@@ -1813,7 +1964,7 @@ function ProfilePanel({
         <div>
           <p className="eyebrow">偏好与连接</p>
           <h2>账户与设置</h2>
-          <p>管理账户登录与服务连接。</p>
+          <p>管理你的账户与服务连接。</p>
         </div>
         <div className="profile-status">
           <CheckCircle2 size={22} />
@@ -1832,13 +1983,24 @@ function ProfilePanel({
           <button onClick={onRefreshHealth}>检测连接</button>
         </section>
 
-        <AccountCard apiBase={apiBase} token={token} onTokenChange={onTokenChange} />
+        <section className="settings-card">
+          <UserCircle size={22} />
+          <div>
+            <h3>{token ? (user?.display_name || "我的账户") : "登录慧投"}</h3>
+            <p>{token ? "你的研究空间已连接" : "登录后同步自选、账户与研究记录"}</p>
+          </div>
+          <button onClick={token ? onLogout : onLogin}>{token ? "退出登录" : "前往登录"}</button>
+        </section>
+
+
+        {token && user && <ContactBindingCard apiBase={apiBase} token={token} user={user} onAuthUpdate={onAuthUpdate} />}
 
         <section className="settings-card">
           <ShieldCheck size={22} />
           <div>
             <h3>你的研究空间</h3>
             <p>登录后同步自选列表与已绑定的实体账户。密码不会保存在浏览器中。</p>
+
           </div>
           <div className="check-list">
             <span>多市场自选</span>
@@ -1849,6 +2011,75 @@ function ProfilePanel({
       </div>
     </section>
   );
+}
+
+function ContactBindingCard({ apiBase, token, user, onAuthUpdate }: {
+  apiBase: string;
+  token: string;
+  user: AuthUser;
+  onAuthUpdate: (result: { token: string; user: AuthUser }) => void;
+}) {
+  const [kind, setKind] = useState<"email" | "phone">("email");
+  const [value, setValue] = useState("");
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  const secureApi = (() => {
+    try {
+      const url = new URL(apiBase);
+      return url.protocol === "https:" || (url.protocol === "http:" && (url.hostname === "localhost" || url.hostname === "127.0.0.1"));
+    } catch { return false; }
+  })();
+  const needsEmail = !user.email;
+  const needsPhone = !user.phone;
+  const activeKind = (kind === "email" && needsEmail) || !needsPhone ? "email" : "phone";
+  const valid = activeKind === "email" ? /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim()) : /^1[3-9]\d{9}$/.test(value.trim());
+
+  const sendCode = async () => {
+    if (!secureApi || !valid || busy) return;
+    setBusy(true); setStatus("");
+    try {
+      const response = await fetch(apiBase + "/api/v1/auth/" + activeKind + "/send-code", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ [activeKind]: value.trim() })
+      });
+      const result = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(result.error || "发送失败");
+      setStatus("验证码已发送，请查看邮箱或短信。");
+    } catch (cause) { setStatus(cause instanceof Error ? cause.message : "发送失败"); }
+    finally { setBusy(false); }
+  };
+
+  const bind = async () => {
+    if (!secureApi || !valid || !/^\d{6}$/.test(code) || busy) return;
+    setBusy(true); setStatus("");
+    try {
+      const response = await fetch(apiBase + "/api/v1/auth/" + activeKind + "/bind", {
+        method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+        body: JSON.stringify({ [activeKind]: value.trim(), code })
+      });
+      const result = await response.json() as { token?: string; user?: AuthUser; error?: string };
+      if (!response.ok) throw new Error(result.error || "绑定失败");
+      if (!result.token || !result.user) throw new Error("服务返回了无效的绑定结果");
+      onAuthUpdate({ token: result.token, user: result.user });
+      setValue(""); setCode(""); setStatus("绑定成功");
+    } catch (cause) { setStatus(cause instanceof Error ? cause.message : "绑定失败"); }
+    finally { setBusy(false); }
+  };
+
+  return <section className="settings-card contact-binding-card">
+    <ShieldCheck size={22} />
+    <div><h3>登录方式</h3><p>已绑定的联系方式可以和账号名共用密码，也可以使用验证码登录。</p></div>
+    <div className="contact-binding-summary"><span>账号 · {user.username || user.display_name}</span><span>邮箱 · {user.email || "未绑定"}</span><span>手机 · {user.phone || "未绑定"}</span></div>
+    {(needsEmail || needsPhone) && <>
+      {needsEmail && needsPhone && <div className="contact-binding-choices"><button type="button" className={activeKind === "email" ? "selected" : ""} onClick={() => { setKind("email"); setValue(""); setCode(""); setStatus(""); }}>绑定邮箱</button><button type="button" className={activeKind === "phone" ? "selected" : ""} onClick={() => { setKind("phone"); setValue(""); setCode(""); setStatus(""); }}>绑定手机号</button></div>}
+      {!secureApi && <span className="form-note">绑定联系方式需要 HTTPS 服务地址。</span>}
+      <input type={activeKind === "email" ? "email" : "tel"} value={value} onChange={(event) => setValue(event.target.value)} placeholder={activeKind === "email" ? "输入要绑定的邮箱" : "输入要绑定的手机号"} disabled={!secureApi} />
+      <div className="contact-binding-code"><input value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="6 位验证码" inputMode="numeric" disabled={!secureApi} /><button type="button" onClick={sendCode} disabled={!secureApi || !valid || busy}>获取验证码</button></div>
+      <button type="button" onClick={bind} disabled={!secureApi || !valid || code.length !== 6 || busy}>确认绑定</button>
+    </>}
+    {status && <span className="form-note">{status}</span>}
+  </section>;
 }
 
 function MarketDeskCard({
@@ -2107,13 +2338,7 @@ function NavButton({
 function MarketIcon({ market, small = false, mini = false }: { market: Market; small?: boolean; mini?: boolean }) {
   const Icon = market.icon;
   return (
-    <div
-      className={`market-icon ${small ? "small" : ""} ${mini ? "mini" : ""}`}
-      style={{
-        "--c1": market.colors[0],
-        "--c2": market.colors[1]
-      } as React.CSSProperties}
-    >
+    <div className={`market-icon ${small ? "small" : ""} ${mini ? "mini" : ""}`}>
       <Icon size={mini ? 14 : small ? 18 : 22} />
     </div>
   );

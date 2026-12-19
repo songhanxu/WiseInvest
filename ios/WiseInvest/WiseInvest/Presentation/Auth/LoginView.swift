@@ -2,249 +2,164 @@ import SwiftUI
 import Combine
 
 struct LoginView: View {
-    @EnvironmentObject var authState: AuthState
+    @EnvironmentObject private var authState: AuthState
+    @AppStorage("appearance") private var appearance = "dark"
     @StateObject private var viewModel = LoginViewModel()
+    @State private var showsPassword = false
+    @FocusState private var focusedField: Field?
+
+    private enum Field { case identifier, password }
 
     var body: some View {
-        ZStack {
-            // 全屏背景图（底部用渐变遮住 AI 水印）
-            GeometryReader { geo in
-                Image("Images/Login/Background")
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: geo.size.width, height: geo.size.height)
-                    .clipped()
-                    // 底部渐变遮罩，既隐藏水印又让登录卡片区域更易读
-                    .overlay(
-                        LinearGradient(
-                            stops: [
-                                .init(color: .clear,                       location: 0.0),
-                                .init(color: .clear,                       location: 0.55),
-                                .init(color: Color(hex: "#0A0E1A").opacity(0.85), location: 0.78),
-                                .init(color: Color(hex: "#0A0E1A"),        location: 1.0),
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-            }
-            .ignoresSafeArea()
-
-            VStack(spacing: 0) {
-                Spacer()
-
-                // Logo & tagline
-                logoSection
-
-                Spacer()
-
-                // Login card
-                loginCard
-
-                Spacer().frame(height: 48)
-            }
-            .padding(.horizontal, 24)
-        }
-        .sheet(isPresented: $viewModel.showPhoneBinding) {
-            PhoneBindingView(onComplete: {
-                viewModel.showPhoneBinding = false
-            })
-            .environmentObject(authState)
-        }
-        .alert("登录失败", isPresented: $viewModel.showError) {
-            Button("确定", role: .cancel) {}
-        } message: {
-            Text(viewModel.errorMessage)
-        }
-    }
-
-    // MARK: - Logo Section
-
-    private var logoSection: some View {
-        VStack(spacing: 20) {
-            // 品牌图标
-            Image("Images/Login/LoginBackground")
-                .resizable()
-                .scaledToFill()
-                .frame(width: 120, height: 120)
-                // 用 UnevenRoundedRectangle 做上圆下直裁剪，或直接用 clipped + offset
-                .clipShape(
-                    CropBottomShape(cropFraction: 0.12)
-                )
-                .clipShape(Circle())
-                .shadow(color: Color(hex: "#3B82F6").opacity(0.35), radius: 24, x: 0, y: 8)
-
-            // 书法 slogan
-            Image("Images/Login/slogan")
-                .resizable()
-                .scaledToFit()
-                .frame(maxWidth: 280)
-                .frame(height: 72)
-                .clipped()
-                // 向上偏移让内容居中，底部超出的部分被 clipped 截掉
-                .clipShape(CropBottomShape(cropFraction: 0.15))
-        }
-    }
-
-    // MARK: - Login Card
-
-    private var loginCard: some View {
-        VStack(spacing: 20) {
-            // WeChat login button
-            Button(action: { viewModel.loginWithWeChat(authState: authState) }) {
-                HStack(spacing: 12) {
-                    if viewModel.isLoading {
-                        ProgressView()
-                            .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                            .frame(width: 24, height: 24)
-                    } else {
-                        // WeChat logo (green chat bubble icon)
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 6)
-                                .fill(Color.white.opacity(0.15))
-                                .frame(width: 28, height: 28)
-                            Image(systemName: "ellipsis.bubble.fill")
-                                .font(.system(size: 18))
-                                .foregroundColor(.white)
-                        }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Text("慧投")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(Color.textPrimary)
+                    Spacer()
+                    Button {
+                        appearance = appearance == "dark" ? "light" : "dark"
+                    } label: {
+                        Image(systemName: appearance == "dark" ? "sun.max" : "moon")
+                            .font(.system(size: 19))
+                            .foregroundStyle(Color.textSecondary)
+                            .frame(width: 44, height: 44)
                     }
-                    Text(viewModel.isLoading ? "正在打开微信..." : "微信登录")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundColor(.white)
+                    .accessibilityLabel(appearance == "dark" ? "切换到浅色模式" : "切换到深色模式")
                 }
-                .frame(maxWidth: .infinity)
-                .frame(height: 54)
-                .background(
-                    LinearGradient(
-                        colors: viewModel.isLoading
-                            ? [Color(hex: "#4CAF50").opacity(0.6), Color(hex: "#2E7D32").opacity(0.6)]
-                            : [Color(hex: "#4CAF50"), Color(hex: "#2E7D32")],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
-                .cornerRadius(16)
-                .shadow(color: Color(hex: "#4CAF50").opacity(0.3), radius: 12, x: 0, y: 4)
-            }
-            .disabled(viewModel.isLoading)
-            .buttonStyle(ScaleButtonStyle())
 
-            // Show a notice if WeChat is not installed
-            if !WeChatManager.shared.isWeChatInstalled {
-                HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.circle")
-                        .font(.system(size: 12))
-                    Text("未检测到微信，将使用测试模式登录")
-                        .font(.system(size: 12))
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("登录")
+                        .font(.largeTitle.bold())
+                        .foregroundStyle(Color.textPrimary)
+                    Text("同步你的自选、持仓与研究记录。")
+                        .font(.subheadline)
+                        .foregroundStyle(Color.textSecondary)
                 }
-                .foregroundColor(Color(hex: "#94A3B8"))
-            }
+                .padding(.top, 44)
+                .padding(.bottom, 32)
 
-            // Divider
-            HStack {
-                Rectangle().fill(Color(hex: "#1E293B")).frame(height: 1)
-                Text("安全登录")
-                    .font(.system(size: 12))
-                    .foregroundColor(Color(hex: "#475569"))
-                    .padding(.horizontal, 12)
-                Rectangle().fill(Color(hex: "#1E293B")).frame(height: 1)
-            }
+                VStack(spacing: 0) {
+                    TextField("账号、邮箱或手机号", text: $viewModel.identifier)
+                        .textContentType(.username)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.emailAddress)
+                        .submitLabel(.next)
+                        .focused($focusedField, equals: .identifier)
+                        .onSubmit { focusedField = .password }
+                        .padding(.horizontal, 18)
+                        .frame(minHeight: 58)
+                        .accessibilityIdentifier("login.identifier")
+                    Divider().padding(.leading, 18)
+                    HStack(spacing: 0) {
+                        Group {
+                            if showsPassword {
+                                TextField("密码", text: $viewModel.password)
+                            } else {
+                                SecureField("密码", text: $viewModel.password)
+                            }
+                        }
+                        .textContentType(.password)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.go)
+                        .focused($focusedField, equals: .password)
+                        .onSubmit(submit)
+                        .padding(.leading, 18)
+                        .frame(minHeight: 58)
+                        .accessibilityIdentifier("login.password")
+                        Button {
+                            showsPassword.toggle()
+                            focusedField = .password
+                        } label: {
+                            Image(systemName: showsPassword ? "eye.slash" : "eye")
+                                .font(.system(size: 16))
+                                .foregroundStyle(Color.textTertiary)
+                                .frame(width: 52, height: 58)
+                        }
+                        .accessibilityLabel(showsPassword ? "隐藏密码" : "显示密码")
+                    }
+                }
+                .font(.body)
+                .foregroundStyle(Color.textPrimary)
+                .background(Color.secondaryBackground, in: RoundedRectangle(cornerRadius: 14))
+                .disabled(viewModel.isLoading)
 
-            // Feature hints
-            HStack(spacing: 24) {
-                featureHint(icon: "lock.shield.fill", text: "数据安全")
-                featureHint(icon: "chart.bar.fill", text: "实时行情")
-                featureHint(icon: "brain.filled.head.profile", text: "AI 分析")
+                if !viewModel.errorMessage.isEmpty {
+                    Text(viewModel.errorMessage)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .padding(.top, 12)
+                        .accessibilityIdentifier("login.error")
+                }
+
+                Button(action: submit) {
+                    HStack(spacing: 10) {
+                        if viewModel.isLoading { ProgressView().tint(.white) }
+                        Text(viewModel.isLoading ? "正在登录" : "登录")
+                            .font(.body.weight(.semibold))
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .foregroundStyle(viewModel.canSubmit || viewModel.isLoading ? Color.white : Color.textTertiary)
+                    .background(viewModel.canSubmit || viewModel.isLoading ? Color.accentBlue : Color.subtleBackground, in: RoundedRectangle(cornerRadius: 14))
+                }
+                .disabled(!viewModel.canSubmit)
+                .padding(.top, 24)
+                .accessibilityIdentifier("login.submit")
+
+                Button("先试用") { authState.startTrial() }
+                    .font(.body)
+                    .foregroundStyle(Color.accentBlue)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .padding(.top, 12)
+                    .accessibilityIdentifier("login.trial")
             }
+            .frame(maxWidth: 420)
+            .padding(.horizontal, 28)
+            .padding(.top, 12)
+            .padding(.bottom, 32)
+            .frame(maxWidth: .infinity)
         }
-        .padding(24)
-        .background(Color(hex: "#111827").opacity(0.8))
-        .cornerRadius(24)
-        .overlay(
-            RoundedRectangle(cornerRadius: 24)
-                .stroke(Color(hex: "#1E293B"), lineWidth: 1)
-        )
+        .scrollDismissesKeyboard(.interactively)
+        .background(Color.primaryBackground.ignoresSafeArea())
     }
 
-    private func featureHint(icon: String, text: String) -> some View {
-        VStack(spacing: 6) {
-            Image(systemName: icon)
-                .font(.system(size: 20))
-                .foregroundColor(Color(hex: "#3B82F6"))
-            Text(text)
-                .font(.system(size: 11))
-                .foregroundColor(Color(hex: "#64748B"))
-        }
-        .frame(maxWidth: .infinity)
+    private func submit() {
+        guard viewModel.canSubmit else { return }
+        focusedField = nil
+        viewModel.login(authState: authState)
     }
 }
 
-// MARK: - LoginViewModel
-
 final class LoginViewModel: ObservableObject {
+    @Published var identifier = ""
+    @Published var password = ""
     @Published var isLoading = false
-    @Published var showPhoneBinding = false
-    @Published var showError = false
     @Published var errorMessage = ""
 
     private var cancellables = Set<AnyCancellable>()
 
-    /// Triggers the WeChat OAuth flow via WeChatManager.
-    /// When the real SDK is integrated, this will jump to the WeChat app for authorization.
-    /// Until then, a mock code is used automatically.
-    func loginWithWeChat(authState: AuthState) {
-        isLoading = true
-
-        // Set up callbacks before calling sendAuthRequest
-        WeChatManager.shared.onLoginCode = { [weak self] code in
-            self?.performLogin(code: code, authState: authState)
-        }
-        WeChatManager.shared.onLoginError = { [weak self] message in
-            DispatchQueue.main.async {
-                self?.isLoading = false
-                self?.errorMessage = message
-                self?.showError = true
-            }
-        }
-
-        WeChatManager.shared.sendAuthRequest()
+    var canSubmit: Bool {
+        !isLoading && !identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !password.isEmpty
     }
 
-    func performLogin(code: String, authState: AuthState) {
-        AuthService.shared.wechatLogin(code: code)
+    func login(authState: AuthState) {
+        guard canSubmit else { return }
+        isLoading = true
+        errorMessage = ""
+        let account = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        AuthService.shared.accountLogin(identifier: account, password: password)
             .sink(receiveCompletion: { [weak self] completion in
-                DispatchQueue.main.async {
-                    self?.isLoading = false
-                    if case .failure(let error) = completion {
-                        self?.errorMessage = error.localizedDescription
-                        self?.showError = true
-                    }
+                self?.isLoading = false
+                if case .failure(let error) = completion {
+                    self?.errorMessage = error.localizedDescription
                 }
             }, receiveValue: { [weak self] response in
-                DispatchQueue.main.async {
-                    authState.signIn(token: response.token, user: response.user)
-                    if response.needsPhoneBinding {
-                        self?.showPhoneBinding = true
-                    }
-                }
+                self?.password = ""
+                authState.signIn(token: response.token, user: response.user)
             })
             .store(in: &cancellables)
     }
 }
-
-// MARK: - CropBottomShape
-// 裁掉图片底部一定比例，用于去除 AI 生成水印
-
-private struct CropBottomShape: Shape {
-    /// 从底部裁掉的比例，0.12 = 裁掉 12%
-    let cropFraction: CGFloat
-
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        let croppedHeight = rect.height * (1 - cropFraction)
-        path.addRect(CGRect(x: rect.minX, y: rect.minY,
-                            width: rect.width, height: croppedHeight))
-        return path
-    }
-}
-

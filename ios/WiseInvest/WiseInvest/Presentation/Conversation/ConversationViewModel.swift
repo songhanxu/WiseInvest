@@ -7,6 +7,12 @@ class ConversationViewModel: ObservableObject {
     @Published var inputText: String = ""
     @Published var isLoading: Bool = false
     @Published var errorMessage: String?
+    @Published var selectedModel: String = "deepseek-flash" {
+        didSet { UserDefaults.standard.set(selectedModel, forKey: "chat.model") }
+    }
+    @Published var selectedEffort: String = "none" {
+        didSet { UserDefaults.standard.set(selectedEffort, forKey: "chat.reasoningEffort") }
+    }
 
     private let agentType: AgentType
     private let market: Market?
@@ -30,6 +36,10 @@ class ConversationViewModel: ObservableObject {
         self.market = market
         self.conversationRepository = conversationRepository
         self.stockContext = stockContext
+        let savedModel = UserDefaults.standard.string(forKey: "chat.model") ?? "deepseek-flash"
+        selectedModel = ["deepseek-flash", "deepseek-v4-pro"].contains(savedModel) ? savedModel : "deepseek-flash"
+        let savedEffort = UserDefaults.standard.string(forKey: "chat.reasoningEffort") ?? "none"
+        selectedEffort = ["none", "low", "high", "max"].contains(savedEffort) ? savedEffort : "none"
 
         if let existing = existingConversation, !existing.messages.isEmpty {
             // Restore saved conversation messages
@@ -55,37 +65,42 @@ class ConversationViewModel: ObservableObject {
             conversation.messages.append(welcomeMessage)
         }
 
-        // Get or create backend conversation
+        // Opening an agent only shows a welcome message. Create server history
+        // after the first actual user message.
+    }
+
+    func sendMessage() {
+        guard !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !isLoading else {
+            return
+        }
+        if let conversationId {
+            sendMessage(to: conversationId)
+            return
+        }
+
+        isLoading = true
         conversationRepository.getOrCreateConversation(agentType: agentType)
             .receive(on: DispatchQueue.main)
             .sink(
                 receiveCompletion: { [weak self] completion in
                     if case .failure(let error) = completion {
-                        // Auto sign-out on 401 (expired/invalid token)
+                        self?.isLoading = false
                         if case APIError.httpError(401, _) = error {
                             AuthState.shared.signOut()
-                            return
+                        } else {
+                            self?.errorMessage = error.localizedDescription
                         }
-                        self?.errorMessage = "Failed to initialize conversation: \(error.localizedDescription)"
                     }
                 },
                 receiveValue: { [weak self] id in
                     self?.conversationId = id
+                    self?.sendMessage(to: id)
                 }
             )
             .store(in: &cancellables)
     }
-    
-    func sendMessage() {
-        guard !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return
-        }
-        
-        guard let conversationId = conversationId else {
-            errorMessage = "Conversation not initialized"
-            return
-        }
-        
+
+    private func sendMessage(to conversationId: UInt) {
         let userMessage = Message(role: .user, content: inputText)
         messages.append(userMessage)
         conversation.messages.append(userMessage)
@@ -115,7 +130,9 @@ class ConversationViewModel: ObservableObject {
         // Send message to backend
         conversationRepository.sendMessage(
             conversationId: conversationId,
-            message: messageText
+            message: messageText,
+            model: selectedModel,
+            reasoningEffort: selectedEffort
         )
         .receive(on: DispatchQueue.main)
         .sink(
@@ -202,7 +219,7 @@ class ConversationViewModel: ObservableObject {
         let streamingMessage = Message(id: assistantMessageId, role: .assistant, content: "", isStreaming: true)
         messages.append(streamingMessage)
 
-        conversationRepository.sendMessage(conversationId: conversationId, message: lastUserContent)
+        conversationRepository.sendMessage(conversationId: conversationId, message: lastUserContent, model: selectedModel, reasoningEffort: selectedEffort)
             .receive(on: DispatchQueue.main)
             .sink(
                 receiveCompletion: { [weak self] completion in
@@ -257,7 +274,9 @@ class ConversationViewModel: ObservableObject {
         )
         messages.append(welcomeMessage)
         conversation.messages.append(welcomeMessage)
-        conversationRepository.saveConversation(conversation)
+        conversationRepository.deleteConversation(id: conversation.id)
+        conversationId = nil
+        (conversationRepository as? ConversationRepositoryImpl)?.resetConversation(agentType: agentType)
     }
 
     // MARK: - Title Generation

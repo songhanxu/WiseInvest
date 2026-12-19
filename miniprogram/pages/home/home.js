@@ -1,20 +1,19 @@
+const { themedPage } = require('../../utils/theme');
 const { MARKETS } = require('../../utils/market');
 const { loadConversations, removeConversationById } = require('../../utils/storage');
 
-Page({
+Page(themedPage({
   data: {
     markets: MARKETS,
     recentConversations: [],
     conversationCount: 0,
     todayLabel: '',
+    guest: true,
   },
 
   onShow() {
     const app = getApp();
-    if (!app.isAuthenticated()) {
-      wx.reLaunch({ url: '/pages/login/login' });
-      return;
-    }
+    this.setData({ guest: !app.isAuthenticated() });
 
     this.refreshConversations();
     const today = new Date();
@@ -22,11 +21,16 @@ Page({
   },
 
   refreshConversations() {
+    if (!getApp().isAuthenticated()) {
+      this.setData({ recentConversations: [], conversationCount: 0 });
+      return;
+    }
     const conversations = loadConversations();
     this.setData({ recentConversations: conversations.slice(0, 5), conversationCount: conversations.length });
   },
 
   openAccountMenu() {
+    if (!getApp().isAuthenticated()) { wx.navigateTo({ url: '/pages/login/login' }); return; }
     wx.showActionSheet({
       itemList: ['退出登录'],
       success: ({ tapIndex }) => {
@@ -47,12 +51,24 @@ Page({
   onTapMarket(e) {
     const market = e.detail || {};
     wx.navigateTo({
-      url: `/pages/conversation/conversation?market=${market.id}`,
+      url: `/pages/market/market?market=${market.id}`,
     });
+  },
+
+  openInvest() {
+    wx.navigateTo({ url: '/pages/invest/invest' });
+  },
+
+  openRoundtable() {
+    wx.navigateTo({ url: '/pages/roundtable/roundtable' });
   },
 
   onTapRecentConversation(e) {
     const conversation = e.detail || {};
+    if (conversation.agentType === 'group_chat') {
+      wx.navigateTo({ url: `/pages/roundtable/roundtable?conversationId=${conversation.id}` });
+      return;
+    }
     wx.navigateTo({
       url: `/pages/conversation/conversation?market=${conversation.agentType}&conversationId=${conversation.id}`,
     });
@@ -70,4 +86,4 @@ Page({
       },
     });
   },
-});
+}));

@@ -41,19 +41,19 @@ function articleURL(value: string) {
   try { const url = new URL(value); return ["http:", "https:"].includes(url.protocol) ? url.href : undefined; } catch { return undefined; }
 }
 
-export function StockNews({ apiBase, stock, market, news, loading, error, onReload, onAskAI }: {
-  apiBase: string; stock: StockQuote; market: MarketId; news: NewsItem[]; loading: boolean; error?: string; onReload?: () => void; onAskAI: (prompt: string) => void;
+export function StockNews({ apiBase, token, stock, market, news, loading, error, onReload, onAskAI }: {
+  apiBase: string; token: string; stock: StockQuote; market: MarketId; news: NewsItem[]; loading: boolean; error?: string; onReload?: () => void; onAskAI: (prompt: string) => void;
 }) {
   const [selected, setSelected] = useState<NewsItem | null>(null);
   return <section className="surface-card stock-news">
     <div className="research-section-heading"><div><h3>相关资讯</h3><p>点击查看事件摘要与 AI 深入解读</p></div>{onReload && <button type="button" className="research-text-button" disabled={loading} onClick={onReload} aria-label="更新个股资讯"><RefreshCw size={13} className={loading ? "spin" : ""} />更新资讯</button>}</div>
     {error && <p className="form-note danger" role="alert">{error}{news.length ? "，保留上次资讯。" : ""}</p>}
     {loading && !news.length ? <div className="research-loading" role="status"><Loader2 size={16} className="spin" />正在获取资讯…</div> : news.length ? <div className="news-list">{news.slice(0, 12).map(item => <button type="button" key={item.id} className="news-card news-detail-button" onClick={() => setSelected(item)}><div><span className={`badge ${tone(item.sentiment)}`}>{item.sentiment === "positive" ? "利好" : item.sentiment === "negative" ? "利空" : "中性"}</span><span>{item.source || "资讯"}</span></div><h3>{item.title}</h3><p>{item.summary || "查看事件详情与解读"}</p><small>{item.time}</small></button>)}</div> : <div className="empty-state">暂无相关资讯</div>}
-    {selected && <NewsDetail key={selected.id} apiBase={apiBase} stock={stock} market={market} news={selected} onClose={() => setSelected(null)} onAskAI={onAskAI} />}
+    {selected && <NewsDetail key={selected.id} apiBase={apiBase} token={token} stock={stock} market={market} news={selected} onClose={() => setSelected(null)} onAskAI={onAskAI} />}
   </section>;
 }
 
-function NewsDetail({ apiBase, stock, market, news, onClose, onAskAI }: { apiBase: string; stock: StockQuote; market: MarketId; news: NewsItem; onClose: () => void; onAskAI: (prompt: string) => void }) {
+function NewsDetail({ apiBase, token, stock, market, news, onClose, onAskAI }: { apiBase: string; token: string; stock: StockQuote; market: MarketId; news: NewsItem; onClose: () => void; onAskAI: (prompt: string) => void }) {
   const modal = useRef<HTMLDialogElement>(null);
   const [enhanced, setEnhanced] = useState<{ summary?: string; analysis?: string; sentiment?: string }>(news);
   const [busy, setBusy] = useState(!news.analysis);
@@ -69,12 +69,12 @@ function NewsDetail({ apiBase, stock, market, news, onClose, onAskAI }: { apiBas
     const controller = new AbortController();
     setBusy(true); setError("");
     const query = new URLSearchParams({ news_id: news.id, code: stock.id, market, name: stock.name, title: news.title, summary: news.summary || "", source: news.source || "" });
-    requestJson<{ summary?: string; analysis?: string; sentiment?: string }>(apiBase, `/api/v1/stocks/news/enhance?${query}`, "", { signal: controller.signal })
+    requestJson<{ summary?: string; analysis?: string; sentiment?: string }>(apiBase, `/api/v1/stocks/news/enhance?${query}`, token, { signal: controller.signal })
       .then(result => { if (!controller.signal.aborted) { setEnhanced({ ...news, ...result }); if (!result.analysis?.trim()) setError("后端暂未返回有效解读，可以稍后重试。"); } })
       .catch(err => { if (!controller.signal.aborted) setError(err instanceof Error ? err.message : "资讯解读暂不可用"); })
       .finally(() => { if (!controller.signal.aborted) setBusy(false); });
     return () => controller.abort();
-  }, [apiBase, stock.id, stock.name, market, news.id, revision]);
+  }, [apiBase, token, stock.id, stock.name, market, news.id, revision]);
   const url = articleURL(news.url);
   return <dialog ref={modal} className="research-news-dialog" aria-labelledby="news-detail-title" onCancel={onClose} onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
     <div className="research-news-modal"><header><span>资讯解读 · {stock.symbol}</span><button type="button" className="research-icon-button" aria-label="关闭资讯详情" onClick={onClose}><X size={18} /></button></header>

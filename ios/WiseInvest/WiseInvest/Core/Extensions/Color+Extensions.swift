@@ -1,21 +1,28 @@
 import SwiftUI
+import UIKit
 
 extension Color {
-    // Brand Colors
-    static let primaryBackground = Color(hex: "0A0E27")
-    static let secondaryBackground = Color(hex: "1A1F3A")
-    static let accentBlue = Color(hex: "4A90E2")
-    static let accentGreen = Color(hex: "50C878")
-    static let accentPurple = Color(hex: "9B59B6")
-    
-    // Text Colors
-    static let textPrimary = Color.white
-    static let textSecondary = Color(hex: "A0A0A0")
-    static let textTertiary = Color(hex: "666666")
-    
-    // Message Colors
-    static let userMessageBg = Color(hex: "4A90E2")
-    static let assistantMessageBg = Color(hex: "2C3E50")
+    // Shared neutral surfaces and system-blue actions across all clients.
+    static let primaryBackground = themed(light: "F2F2F7", dark: "000000")
+    static let secondaryBackground = themed(light: "FFFFFF", dark: "1C1C1E")
+    static let subtleBackground = themed(light: "E5E5EA", dark: "2C2C2E")
+    static let marketIconBackground = themed(light: "F2F2F7", dark: "2C2C2E")
+    static let accentBlue = themed(light: "007AFF", dark: "0A84FF")
+    static let accentGreen = themed(light: "328269", dark: "70C99C")
+    static let accentPurple = themed(light: "636366", dark: "AEAEB2")
+    static let textPrimary = themed(light: "1C1C1E", dark: "F2F2F7")
+    static let textSecondary = themed(light: "636366", dark: "AEAEB2")
+    static let textTertiary = themed(light: "8E8E93", dark: "98989D")
+    static let separator = themed(light: "E5E5EA", dark: "38383A")
+    static let skeleton = textPrimary.opacity(0.10)
+    static let userMessageBg = themed(light: "E5E5EA", dark: "2C2C2E")
+    static let assistantMessageBg = themed(light: "FFFFFF", dark: "1C1C1E")
+
+    static func themed(light: String, dark: String) -> Color {
+        Color(uiColor: UIColor { traits in
+            UIColor(Color(hex: traits.userInterfaceStyle == .dark ? dark : light))
+        })
+    }
     
     // Helper to create color from hex
     init(hex: String) {

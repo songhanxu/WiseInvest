@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Conversation screen for chatting with a market agent
 struct ConversationView: View {
+    @EnvironmentObject private var authState: AuthState
     let agentType: AgentType
     let market: Market?
     @ObservedObject var coordinator: AppCoordinator
@@ -33,7 +34,9 @@ struct ConversationView: View {
         ZStack {
             Color.primaryBackground.ignoresSafeArea()
             
-            VStack(spacing: 0) {
+            if !authState.isAuthenticated {
+                SignInGate(feature: "AI 对话").padding(20)
+            } else { VStack(spacing: 0) {
                 // Header
                 headerSection
                 
@@ -86,7 +89,7 @@ struct ConversationView: View {
                 
                 // Input area
                 inputSection
-            }
+            } }
         }
     }
     
@@ -98,19 +101,15 @@ struct ConversationView: View {
                     .foregroundColor(.textPrimary)
             }
 
-            // Market icon with gradient background
+            // One quiet icon treatment across all markets.
             ZStack {
-                LinearGradient(
-                    colors: market?.gradientColors ?? [.accentBlue, .accentBlue],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                .frame(width: 38, height: 38)
-                .cornerRadius(10)
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(Color.marketIconBackground)
+                    .frame(width: 38, height: 38)
 
                 Image(systemName: market?.icon ?? agentType.icon)
                     .font(.system(size: 18))
-                    .foregroundColor(.white)
+                    .foregroundColor(.accentBlue)
             }
 
             VStack(alignment: .leading, spacing: 1) {
@@ -140,6 +139,8 @@ struct ConversationView: View {
     }
     
     private var inputSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+        ChatSelectionBar(model: $viewModel.selectedModel, effort: $viewModel.selectedEffort, disabled: viewModel.isLoading)
         HStack(spacing: 12) {
             TextField("Type your message...", text: $viewModel.inputText, axis: .vertical)
                 .textFieldStyle(.plain)
@@ -167,6 +168,7 @@ struct ConversationView: View {
                 }
             }
             .disabled(viewModel.inputText.isEmpty || viewModel.isLoading)
+        }
         }
         .padding()
         .background(Color.primaryBackground)
@@ -198,5 +200,30 @@ struct ConversationView: View {
         .background(Color.red.opacity(0.2))
         .cornerRadius(8)
         .padding(.horizontal)
+    }
+}
+
+struct ChatSelectionBar: View {
+    @Binding var model: String
+    @Binding var effort: String
+    let disabled: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Picker("模型", selection: $model) {
+                Text("DeepSeek Flash").tag("deepseek-flash")
+                Text("DeepSeek V4 Pro").tag("deepseek-v4-pro")
+            }
+            Picker("思考", selection: $effort) {
+                Text("关闭").tag("none")
+                Text("低").tag("low")
+                Text("高").tag("high")
+                Text("Max").tag("max")
+            }
+            Spacer(minLength: 0)
+        }
+        .pickerStyle(.menu)
+        .font(.system(size: 12))
+        .disabled(disabled)
     }
 }

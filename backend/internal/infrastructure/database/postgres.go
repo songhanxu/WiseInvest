@@ -65,6 +65,8 @@ func AutoMigrate(db *gorm.DB) error {
 			&model.WatchlistItem{},
 			&model.PriceAlert{},
 			&model.PriceAlertSettings{},
+			&model.SECSnapshot{},
+			&model.AccountHoldingsSnapshot{},
 		); err != nil {
 			return err
 		}

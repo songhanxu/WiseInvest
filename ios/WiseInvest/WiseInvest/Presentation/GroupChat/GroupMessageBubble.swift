@@ -3,6 +3,7 @@ import SwiftUI
 struct GroupMessageBubble: View {
     let message: GroupChatMessage
     @State private var animationPhase = 0
+    @State private var animationTimer: Timer?
 
     var body: some View {
         if message.isFromUser {
@@ -20,10 +21,10 @@ struct GroupMessageBubble: View {
             VStack(alignment: .trailing, spacing: 4) {
                 Text(message.content)
                     .font(.system(size: 15))
-                    .foregroundColor(.white)
+                    .foregroundColor(.textPrimary)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
-                    .background(Color.accentBlue)
+                    .background(Color.userMessageBg)
                     .clipShape(BubbleShape(isFromUser: true))
 
                 Text(formattedTime)
@@ -45,18 +46,18 @@ struct GroupMessageBubble: View {
                 // Agent avatar
                 ZStack {
                     Circle()
-                        .fill(agent.color.opacity(0.85))
+                        .fill(Color.marketIconBackground)
                         .frame(width: 36, height: 36)
                     Image(systemName: agent.icon)
                         .font(.system(size: 15))
-                        .foregroundColor(.white)
+                        .foregroundColor(.textSecondary)
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
                     // Agent name
                     Text(agent.name)
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(agent.color)
+                        .foregroundColor(.textSecondary)
 
                     // Bubble content
                     Group {
@@ -68,7 +69,7 @@ struct GroupMessageBubble: View {
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
-                    .background(Color(hex: "1E2540"))
+                    .background(Color.secondaryBackground)
                     .clipShape(BubbleShape(isFromUser: false))
 
                     if !message.isStreaming {
@@ -106,7 +107,10 @@ struct GroupMessageBubble: View {
             }
         }
         .onAppear { startAnimation() }
-        .onDisappear { animationPhase = 0 }
+        .onDisappear {
+            stopAnimation()
+            animationPhase = 0
+        }
     }
 
     private func dotOpacity(for index: Int) -> Double {
@@ -115,13 +119,20 @@ struct GroupMessageBubble: View {
     }
 
     private func startAnimation() {
-        Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { timer in
+        stopAnimation()
+        animationTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { timer in
             if !message.isStreaming {
                 timer.invalidate()
+                animationTimer = nil
                 return
             }
             animationPhase = (animationPhase + 1) % 3
         }
+    }
+
+    private func stopAnimation() {
+        animationTimer?.invalidate()
+        animationTimer = nil
     }
 
     private var formattedTime: String {

@@ -1,36 +1,16 @@
-.home-page { min-height: 100vh; background: #f7f8f6; }
-.content { max-width: 1040rpx; margin: 0 auto; padding: 28rpx 36rpx 20rpx; }
-.header, .brand { display: flex; align-items: center; }
-.header { justify-content: space-between; }
-.brand { gap: 16rpx; }
-.brand-mark { width: 62rpx; height: 62rpx; border-radius: 14rpx; background: #344e38; display: flex; align-items: flex-end; justify-content: center; gap: 6rpx; padding-bottom: 17rpx; }
-.bar { width: 5rpx; background: #edf4e9; border-radius: 2rpx; }
-.bar-one { height: 18rpx; }.bar-two { height: 30rpx; }.bar-three { height: 24rpx; }
-.brand-name { font-size: 34rpx; font-weight: 600; letter-spacing: 2rpx; }
-.brand-caption { margin-top: 3rpx; font-size: 20rpx; color: #74806c; }
-.account-button { display: flex; align-items: center; justify-content: center; min-width: 104rpx; min-height: 44px; font-size: 24rpx; color: #53644d; }
-.account-arrow { margin-left: 10rpx; color: #89957f; }
-.intro { padding: 52rpx 0 38rpx; }
-.eyebrow { color: #7b8773; font-size: 21rpx; letter-spacing: 1rpx; margin-bottom: 16rpx; }
-.intro-title { font-size: 42rpx; font-weight: 550; letter-spacing: -1rpx; line-height: 1.45; }
-.intro-copy { margin-top: 14rpx; color: #74806c; font-size: 24rpx; line-height: 1.8; }
-.overview { display: flex; padding-bottom: 34rpx; margin-bottom: 38rpx; }
-.overview-item { flex: 1; min-width: 0; padding-left: 26rpx; border-left: 1rpx solid #e1e7dc; }
-.overview-item:first-child { padding-left: 0; border-left: 0; }
-.overview-label { color: #76816e; font-size: 22rpx; margin-bottom: 12rpx; }
-.overview-value { font-size: 42rpx; font-weight: 500; font-variant-numeric: tabular-nums; line-height: 1.2; }
-.overview-value text { margin-left: 8rpx; font-size: 20rpx; color: #87917f; font-weight: 400; }
-.overview-status { font-size: 25rpx; color: #45633d; padding-top: 8rpx; }
-.section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; margin-bottom: 22rpx; }
-.section-title { font-size: 30rpx; font-weight: 600; }
-.section-note { color: #7c8774; font-size: 21rpx; }
-.markets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20rpx; }
-.market-slot { min-width: 0; }.market-slot-wide { grid-column: 1 / -1; }
-.recent-heading { margin-top: 42rpx; }
-.recent-list { background: #fff; border-radius: 20rpx; padding: 10rpx; }
-.recent-empty { text-align: center; padding: 36rpx 24rpx; border-radius: 20rpx; background: #fff; }
-.empty-mark { color: #7d9274; font-size: 40rpx; margin-bottom: 12rpx; }
-.empty-title { color: #47543f; font-size: 26rpx; font-weight: 500; }
-.empty-desc { color: #7c8774; font-size: 23rpx; line-height: 1.8; margin-top: 8rpx; }
-.page-note { padding-top: 30rpx; color: #88937f; font-size: 20rpx; text-align: center; }
-@media (max-width: 340px) { .content { padding-left: 28rpx; padding-right: 28rpx; }.intro-title { font-size: 39rpx; }.overview-item { padding-left: 18rpx; } }
+.home-page { min-height: 100vh; background: var(--ui-bg); }
+.content { width: 100%; max-width: 1040rpx; margin: auto; padding: 24rpx 36rpx 40rpx; }
+.header { display: flex; justify-content: space-between; align-items: center; padding: 8rpx 4rpx 36rpx; }
+.eyebrow { margin-bottom: 8rpx; color: var(--ui-muted); font-size: 24rpx; }
+.page-title { font-size: 64rpx; font-weight: 700; line-height: 1.2; letter-spacing: -2rpx; }
+.account-button { min-width: 88rpx; min-height: 44px; padding: 16rpx 0 16rpx 24rpx; color: var(--ui-accent); font-size: 28rpx; }
+.quick-actions, .markets, .recent-list { overflow: hidden; background: var(--ui-panel); border-radius: 24rpx; }
+.quick-actions { margin-bottom: 40rpx; }
+.quick-action { display: flex; align-items: center; min-height: 128rpx; padding: 24rpx 30rpx; }
+.quick-action + .quick-action { border-top: 1rpx solid var(--ui-line); }
+.quick-action-copy { flex: 1; min-width: 0; }.quick-action-title { font-size: 32rpx; font-weight: 500; }.quick-action-note { margin-top: 5rpx; font-size: 24rpx; color: var(--ui-muted); }
+.chevron { flex: none; margin-left: 24rpx; font-size: 36rpx; font-weight: 300; color: var(--ui-faint); }
+.section-heading { margin: 0 8rpx 16rpx; }.section-title { font-size: 28rpx; font-weight: 600; color: var(--ui-secondary); }
+.market-slot + .market-slot { border-top: 1rpx solid var(--ui-line); }
+.recent-heading { margin-top: 40rpx; }.page-note { padding: 32rpx 16rpx 0; color: var(--ui-muted); font-size: 24rpx; text-align: center; }
+@media (max-width: 340px) { .content { padding-left: 28rpx; padding-right: 28rpx; } }

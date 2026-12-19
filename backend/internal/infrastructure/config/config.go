@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -46,8 +47,10 @@ type NotificationConfig struct {
 
 // WeChatConfig holds WeChat OAuth configuration
 type WeChatConfig struct {
-	AppID     string
-	AppSecret string
+	AppID         string
+	AppSecret     string
+	MiniAppID     string
+	MiniAppSecret string
 }
 
 // SearchConfig holds web search configuration.
@@ -84,9 +87,10 @@ type RedisConfig struct {
 
 // OpenAIConfig holds OpenAI configuration
 type OpenAIConfig struct {
-	APIKey  string
-	Model   string
-	BaseURL string
+	APIKey   string
+	Model    string
+	ModelPro string
+	BaseURL  string
 }
 
 // JWTConfig holds JWT configuration
@@ -134,9 +138,13 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("invalid REDIS_DB: %w", err)
 	}
 
-	jwtExpiration, err := time.ParseDuration(getEnv("JWT_EXPIRATION", "24h"))
+	jwtExpiration, err := time.ParseDuration(getEnv("JWT_EXPIRATION", "720h"))
 	if err != nil {
 		return nil, fmt.Errorf("invalid JWT_EXPIRATION: %w", err)
+	}
+	jwtSecret := strings.TrimSpace(os.Getenv("JWT_SECRET"))
+	if jwtSecret == "" || jwtSecret == "change-me-in-production" || strings.HasPrefix(jwtSecret, "your-") || len(jwtSecret) < 32 {
+		return nil, fmt.Errorf("JWT_SECRET must be explicitly configured with at least 32 characters (do not use default placeholders)")
 	}
 	filingInsight, err := loadFilingInsightConfig()
 	if err != nil {
@@ -167,9 +175,10 @@ func Load() (*Config, error) {
 			DB:       redisDB,
 		},
 		OpenAI: OpenAIConfig{
-			APIKey:  getEnv("OPENAI_API_KEY", ""),
-			Model:   getEnv("OPENAI_MODEL", "gpt-4-turbo-preview"),
-			BaseURL: getEnv("OPENAI_BASE_URL", "https://api.openai.com/v1"),
+			APIKey:   getEnv("OPENAI_API_KEY", ""),
+			Model:    getEnv("OPENAI_MODEL", "gpt-4-turbo-preview"),
+			ModelPro: getEnv("OPENAI_MODEL_PRO", ""),
+			BaseURL:  getEnv("OPENAI_BASE_URL", "https://api.openai.com/v1"),
 		},
 		Search: SearchConfig{
 			Provider: getEnv("SEARCH_PROVIDER", ""),
@@ -182,17 +191,17 @@ func Load() (*Config, error) {
 			Testnet:   getEnv("BINANCE_TESTNET", "false") == "true",
 		},
 		JWT: JWTConfig{
-			Secret:     getEnv("JWT_SECRET", "change-me-in-production"),
+			Secret:     jwtSecret,
 			Expiration: jwtExpiration,
 		},
 		CORS: CORSConfig{
-			AllowedOrigins: []string{
-				getEnv("CORS_ALLOWED_ORIGINS", "http://localhost:3000"),
-			},
+			AllowedOrigins: parseCSVEnv("CORS_ALLOWED_ORIGINS", "https://hanxusong.asia,https://www.hanxusong.asia,http://localhost:3000,http://localhost:5173"),
 		},
 		WeChat: WeChatConfig{
-			AppID:     getEnv("WECHAT_APP_ID", ""),
-			AppSecret: getEnv("WECHAT_APP_SECRET", ""),
+			AppID:         getEnv("WECHAT_APP_ID", ""),
+			AppSecret:     getEnv("WECHAT_APP_SECRET", ""),
+			MiniAppID:     getEnv("WECHAT_MINI_APP_ID", ""),
+			MiniAppSecret: getEnv("WECHAT_MINI_APP_SECRET", ""),
 		},
 		Notification: NotificationConfig{
 			SMTPHost: getEnv("SMTP_HOST", ""), SMTPPort: getEnv("SMTP_PORT", "587"), SMTPUsername: getEnv("SMTP_USERNAME", ""), SMTPPassword: getEnv("SMTP_PASSWORD", ""), SMTPFrom: getEnv("SMTP_FROM", ""), SMTPTLSMode: getEnv("SMTP_TLS_MODE", "starttls"),
@@ -212,6 +221,18 @@ func getEnv(key, defaultValue string) string {
 		return value
 	}
 	return defaultValue
+}
+
+func parseCSVEnv(key, defaultValue string) []string {
+	raw := getEnv(key, defaultValue)
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 // DSN returns the database connection string

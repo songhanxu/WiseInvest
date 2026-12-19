@@ -3,11 +3,14 @@ logs/
 *.log
 
 # ── Go ──────────────────────────────────────────────────────────
+backend/main
 backend/server
+backend/wiseinvest-server
 backend/*.exe
 backend/*.test
 backend/vendor/
 backend/.env
+backend/private/
 
 # ── Frontend / Node ─────────────────────────────────────────────
 frontend/node_modules/
@@ -18,6 +21,10 @@ frontend/tsconfig.tsbuildinfo
 .env
 *.env.local
 *.env.production
+*.pem
+*.key
+*.p8
+*.bak
 certbot/
 
 # ── macOS ───────────────────────────────────────────────────────
@@ -26,6 +33,7 @@ certbot/
 .LSOverride
 
 # ── Xcode / iOS ─────────────────────────────────────────────────
+ios/.swiftpm/
 ios/WiseInvest/WiseInvest.xcodeproj/xcuserdata/
 ios/WiseInvest/WiseInvest.xcodeproj/project.xcworkspace/xcuserdata/
 ios/WiseInvest/DerivedData/

@@ -1,6 +1,6 @@
 # 股票行情与统一自选列表
 
-美股、港股与加密货币行情优先使用 Bitget，A 股保持原数据源。美股与港股报价、搜索在 Bitget 无结果或失败时使用腾讯兜底；加密货币使用 Binance 公开行情兜底。按缺失标的逐个补齐，不覆盖已经取得的 Bitget 报价。页面保留已取得的数据，刷新失败时标注缓存。公司财报数据源保持独立。
+美股、港股与加密货币行情优先使用 Bitget，A 股保持原数据源。美股与港股报价、搜索在 Bitget 无结果或失败时使用腾讯兜底；加密货币使用 Binance 公开行情兜底。按缺失标的逐个补齐，不覆盖已经取得的 Bitget 报价。页面保留已取得的数据，刷新失败时标注缓存。Bitget 公共行情连接或响应失败时暂停上游请求，按 30 秒、1 分钟、2 分钟逐步退避，最长 5 分钟；备用来源仍可刷新。公司财报数据源保持独立。
 
 周 K 由日 K 按 UTC 周一聚合，30 分钟 K 由 15 分钟 K 聚合。每条报价保留 `source`、`provider_symbol`、`currency`、`product_type`、`quote_time`、`quote_session` 和 `change_basis`，价格、币种及滚动 24 小时涨跌按 Bitget 原值展示。页面以普通标的列表展示股票，产品身份保留在内部以正确查询行情、K 线和分析。
 
@@ -62,7 +62,7 @@ Yahoo Finance 参考 Stocksera 的 Yahoo 数据获取方式，后端直接处理
 
 ## 连接自己的 Bitget 实体账户
 
-前端在「总览」和「自选列表」之间增加「实体账户」。账户选择器默认展示全部账户合并结果，支持切换 Bitget、币安和 Gate，配置说明见 [多交易所实体账户](exchange-accounts.md)。列表与自选共用组件，包含名称、代码、市场、价格、EPS、PE、远期 PE、公司最新财报 EPS 指引和下份财报时间。名称下补充持仓数量、现货/合约以及方向。默认每分钟刷新，支持手动刷新。
+前端在「总览」和「自选列表」之间增加「实体账户」。账户选择器默认展示全部账户合并结果，支持切换 Bitget、币安和 Gate，配置说明见 [多交易所实体账户](exchange-accounts.md)。列表与自选共用组件，包含名称、代码、市场、价格、期望价格、EPS、当前最新财报、PE、公司指引 EPS 和下份财报时间；实体账户额外显示持仓详情，包括数量、现货/合约和方向。当前最新财报可查看 SEC 摘要、原文和 AI 解读。默认每分钟刷新，支持手动刷新。
 
 1. 在 Bitget API 管理中创建 **HMAC 只读** API Key，保存 Key、Secret 和创建时填写的 Passphrase。UTA 需要「UTA mgt. (read)」查询资产；包含合约时还需「UTA trade (read)」。经典账户选择对应现货、合约查询权限。绑定后端实际出口公网 IP；云服务器运行时填写云服务器出口 IP。
 2. 在慧投登录将使用这个账户的用户。带该用户的 Bearer token 调用 `GET /api/v1/auth/me`，取响应中的 `id`，这是慧投用户 ID，**不是 Bitget UID**。仅该用户可读取这套配置的持仓。
@@ -84,9 +84,29 @@ BITGET_INCLUDE_FUTURES=true
 
 新增 `GET /api/v1/accounts` 与 `GET /api/v1/accounts/bitget/holdings`，均需要 JWT。账号未绑定、凭证未填完整时不会访问 Bitget 私有接口。私有请求固定访问官方主机，拒绝重定向，不把凭证写到 URL、返回值或上游错误消息；不允许调用交易接口。
 
+### 给外部 AI 的只读持仓接口
+
+`GET /api/v1/automation/bitget/holdings` 使用单独的长期机器密钥，不需要慧投登录 JWT。它只返回 `BITGET_OWNER_USER_ID` 所绑定的这一个 Bitget 账户持仓快照；不能读取其他交易所、其他慧投用户，也没有交易或修改操作。未设置密钥时返回 404；密钥错误返回 401；Bitget 账户未绑定返回 503；正确密钥每分钟最多读取六次，超限返回 429 和 `Retry-After: 60`。返回体与 `GET /api/v1/accounts/bitget/holdings` 相同，包含 `holdings`、`account_equities`、`as_of`、`stale`、`complete` 和 `warnings`。外部 AI 应检查 `stale`、`complete` 与 `warnings`，避免把旧快照当作最新持仓。
+
+在**运行后端的环境**中新增以下配置，然后重建后端容器。密钥须为 `openssl rand -hex 32` 产生的 64 位十六进制字符串，与 Bitget API Key / Secret / Passphrase 不同。更换此值并重建容器即可撤销旧密钥。
+
+```dotenv
+BITGET_HOLDINGS_ACCESS_KEY=生成的64位十六进制字符串
+```
+
+调用时只在请求头中传入密钥，切勿放在 URL 查询参数、AI 提示词、聊天记录或 Git 仓库。若 AI 平台支持 Secret / 环境变量，把它存在那里，并让工具调用时填入请求头：
+
+```bash
+curl --fail-with-body --silent --show-error \
+  -H "Authorization: Bearer $BITGET_HOLDINGS_ACCESS_KEY" \
+  'http://119.91.58.30/api/v1/automation/bitget/holdings'
+```
+
+当前仓库的 Nginx 监听 80 端口，把公网请求转发给只绑定本机的 Go 后端，因此部署时仍需保留。此接口按需求支持 HTTP；HTTP 上的访问密钥和持仓内容可能被链路上的观察者读取，频率限制不能阻止已泄露密钥被重放。将来启用 HTTPS 后，调用方只需把 URL 改成 `https://...`。`BITGET_OWNER_USER_ID` 应继续填写实际绑定这套 Bitget 凭证的慧投用户 ID；如管理员账户 ID 为 2，就设为 `2`。
+
 股票根据官方 `symbolType=stock` 资料识别，不用币名首字母猜测。加密资产也会展示；无法识别的资产保留原数量并归入其他分类。未出现在当前官方股票资料中的资产不会被归为股票。现货冻结/锁定数量计入持仓，合约多空分别展示；港股 Quanto 行情仍以 HKD 计价。列表不是完整账户权益报表。公司财报数据源不可用时财务列显示缺失，不从 Bitget 行情推算财报。
 
-服务端完整持仓快照短暂缓存 10 秒，读取缓存前仍检查用户身份；部分失败不缓存。行情失败时保留持仓数量并显示价格缺失。凭证只在服务端读取；浏览器仅持有慧投登录 token。
+服务端完整持仓快照短暂缓存 10 秒，读取缓存前仍检查用户身份；并发读取合并为一次上游同步。失败或数据不完整时保留上次完整快照，重试间隔依次为 1、2、4、5 分钟（上限 5 分钟），成功后重置。行情失败时保留持仓数量并显示价格缺失。凭证只在服务端读取；浏览器仅持有慧投登录 token。
 
 ### 持仓同步失败的诊断
 

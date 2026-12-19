@@ -2,12 +2,14 @@ import SwiftUI
 
 struct MainTabView: View {
     @ObservedObject var coordinator: AppCoordinator
+    @AppStorage("appearance") private var appearance = "dark"
     @State private var selectedTab: Tab = .home
 
     enum Tab: Int {
         case home = 0
-        case chat = 1
-        case profile = 2
+        case investment = 1
+        case chat = 2
+        case profile = 3
     }
 
     var body: some View {
@@ -17,6 +19,12 @@ struct MainTabView: View {
                     Label("首页", systemImage: selectedTab == .home ? "house.fill" : "house")
                 }
                 .tag(Tab.home)
+
+            InvestmentView()
+                .tabItem {
+                    Label("投资", systemImage: selectedTab == .investment ? "chart.bar.fill" : "chart.bar")
+                }
+                .tag(Tab.investment)
 
             ChatTabView(coordinator: coordinator)
                 .tabItem {
@@ -33,7 +41,11 @@ struct MainTabView: View {
                 .tag(Tab.profile)
         }
         .tint(.accentBlue)
+        .toolbarBackground(Color.secondaryBackground, for: .tabBar)
+        .toolbarBackground(.visible, for: .tabBar)
+        .id(appearance)
         .onAppear { configureTabBar() }
+        .onChange(of: appearance) { _, _ in configureTabBar() }
     }
 
     private func configureTabBar() {
@@ -54,5 +66,27 @@ struct MainTabView: View {
 
         UITabBar.appearance().standardAppearance = appearance
         UITabBar.appearance().scrollEdgeAppearance = appearance
+    }
+}
+
+struct SignInGate: View {
+    @EnvironmentObject private var authState: AuthState
+    let feature: String
+
+    var body: some View {
+        VStack(spacing: 13) {
+            Image(systemName: "lock.shield")
+                .font(.system(size: 25))
+                .foregroundStyle(Color.accentBlue)
+            Text("登录后才能使用\(feature)")
+                .font(.subheadline)
+                .foregroundStyle(Color.textSecondary)
+            Button("登录账户") { authState.showLogin() }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.accentBlue)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(28)
+        .background(Color.secondaryBackground, in: RoundedRectangle(cornerRadius: 14))
     }
 }

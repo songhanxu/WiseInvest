@@ -67,19 +67,22 @@ type AccountEquity struct {
 }
 
 type AccountHandler struct {
-	others         map[string]*AccountHandler
-	exchangeConfig *config.ExchangeAccountConfig
-	loader         func(context.Context) (HoldingsSnapshot, error)
-	cfg            config.BitgetConfig
-	private        accountReader
-	market         *bitget.Client
-	mu             sync.Mutex
-	snapshot       *HoldingsSnapshot
-	cachedAt       time.Time
-	flight         chan struct{}
-	latest         *HoldingsSnapshot
-	lastErr        error
-	retryAt        time.Time
+	others          map[string]*AccountHandler
+	exchangeConfig  *config.ExchangeAccountConfig
+	loader          func(context.Context) (HoldingsSnapshot, error)
+	cfg             config.BitgetConfig
+	private         accountReader
+	market          *bitget.Client
+	mu              sync.Mutex
+	snapshot        *HoldingsSnapshot
+	cachedAt        time.Time
+	flight          chan struct{}
+	latest          *HoldingsSnapshot
+	lastErr         error
+	retryAt         time.Time
+	failureBackoff  time.Duration
+	snapshotStore   holdingsSnapshotStore
+	automationReads authLimit
 }
 
 func NewAccountHandler(cfg config.BitgetConfig) *AccountHandler {
@@ -190,16 +193,40 @@ func (h *AccountHandler) syncHoldings() {
 	} else {
 		data, err = h.readHoldings(ctx)
 	}
+	var persistenceErr error
+	if err == nil && data.Complete {
+		data.Stale = false
+		data.LastSuccess = data.AsOf
+		if h.snapshotStore != nil {
+			persistCtx, persistCancel := context.WithTimeout(context.Background(), 3*time.Second)
+			persistenceErr = h.snapshotStore.Save(persistCtx, bitgetSnapshotProvider, h.cfg.OwnerUserID, data)
+			persistCancel()
+		}
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.lastErr = err
 	if err == nil && data.Complete {
-		data.LastSuccess = data.AsOf
+		if persistenceErr != nil {
+			data.Warnings = append(data.Warnings, "持仓已更新，但持久化快照保存失败")
+		}
 		h.snapshot, h.latest = &data, &data
 		h.cachedAt = time.Now()
 		h.retryAt = time.Time{}
+		h.failureBackoff = 0
 	} else {
-		h.retryAt = time.Now().Add(15 * time.Second)
+		// An upstream outage must not produce another two Bitget requests every
+		// fifteen seconds. The account view refreshes once a minute, so start at
+		// one minute and back off to five while keeping any last good snapshot.
+		if h.failureBackoff == 0 {
+			h.failureBackoff = time.Minute
+		} else {
+			h.failureBackoff *= 2
+			if h.failureBackoff > 5*time.Minute {
+				h.failureBackoff = 5 * time.Minute
+			}
+		}
+		h.retryAt = time.Now().Add(h.failureBackoff)
 		if h.snapshot != nil {
 			stale := *h.snapshot
 			stale.Stale, stale.Complete = true, false

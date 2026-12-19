@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	openai "github.com/sashabaranov/go-openai"
 	"github.com/songhanxu/wiseinvest/internal/infrastructure/config"
@@ -16,6 +17,7 @@ import (
 type OpenAIClient struct {
 	client           *openai.Client
 	model            string
+	proModel         string
 	deepSeekEndpoint bool
 }
 
@@ -41,22 +43,37 @@ func NewOpenAIClient(cfg config.OpenAIConfig) *OpenAIClient {
 	if cfg.BaseURL != "" {
 		clientConfig.BaseURL = cfg.BaseURL
 	}
-	clientConfig.HTTPClient.Transport = completionOptionsTransport{base: http.DefaultTransport}
+	baseTransport := http.DefaultTransport.(*http.Transport).Clone()
+	baseTransport.ResponseHeaderTimeout = 90 * time.Second
+	clientConfig.HTTPClient = &http.Client{
+		Transport: completionOptionsTransport{base: baseTransport},
+	}
 	endpoint, _ := url.Parse(clientConfig.BaseURL)
 
 	return &OpenAIClient{
 		client:           openai.NewClientWithConfig(clientConfig),
 		model:            cfg.Model,
+		proModel:         cfg.ModelPro,
 		deepSeekEndpoint: endpoint != nil && strings.EqualFold(endpoint.Hostname(), "api.deepseek.com"),
 	}
 }
 
 // SupportsToolCalling returns true when the configured model supports OpenAI-style function calling.
 // Models like deepseek-reasoner and o1* do not support tool use.
-func (c *OpenAIClient) SupportsToolCalling() bool {
+func (c *OpenAIClient) SupportsToolCalling(ctx ...context.Context) bool {
+	model := c.model
+	if len(ctx) > 0 {
+		selected := chatSelection(ctx[0])
+		if selected.Model != "" && selected.Effort != "none" {
+			return false
+		}
+		if selected.Model != "" {
+			model = selected.Model
+		}
+	}
 	noToolModels := []string{"deepseek-reasoner", "o1-preview", "o1-mini", "o1"}
 	for _, m := range noToolModels {
-		if strings.Contains(c.model, m) {
+		if strings.Contains(model, m) {
 			return false
 		}
 	}
@@ -78,12 +95,13 @@ type ChatMessage struct {
 
 // ChatCompletionRequest represents a chat completion request
 type ChatCompletionRequest struct {
-	Messages     []ChatMessage
-	Temperature  float32
-	MaxTokens    int
-	Stream       bool
-	Model        string // Optional: override the default model for this request
-	ThinkingMode string // enabled/disabled; only applied to supported official DeepSeek models.
+	Messages        []ChatMessage
+	Temperature     float32
+	MaxTokens       int
+	Stream          bool
+	Model           string // Optional: override the default model for this request
+	ThinkingMode    string // enabled/disabled; only applied to supported official DeepSeek models.
+	ReasoningEffort string // low/high/max; only applied to supported official DeepSeek models.
 }
 
 // ChatCompletionResponse represents a chat completion response
@@ -213,19 +231,13 @@ func (c *OpenAIClient) CreateChatCompletion(ctx context.Context, req ChatComplet
 		messages[i] = toOpenAIMessage(msg)
 	}
 
-	model := c.model
-	if req.Model != "" {
-		model = req.Model
-	}
-	if (req.ThinkingMode == "disabled" || req.ThinkingMode == "enabled") && req.Model == "" && c.SupportsThinkingControl() {
-		ctx = context.WithValue(ctx, thinkingModeKey{}, req.ThinkingMode)
-	}
+	ctx, model, maxTokens := c.requestOptions(ctx, req.Model, req.MaxTokens, req.ThinkingMode, req.ReasoningEffort)
 
 	resp, err := c.client.CreateChatCompletion(ctx, openai.ChatCompletionRequest{
 		Model:       model,
 		Messages:    messages,
 		Temperature: req.Temperature,
-		MaxTokens:   req.MaxTokens,
+		MaxTokens:   maxTokens,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create chat completion: %w", err)
@@ -254,11 +266,12 @@ func (c *OpenAIClient) CreateChatCompletionStream(ctx context.Context, req ChatC
 		messages[i] = toOpenAIMessage(msg)
 	}
 
+	ctx, model, maxTokens := c.requestOptions(ctx, req.Model, req.MaxTokens, req.ThinkingMode, req.ReasoningEffort)
 	stream, err := c.client.CreateChatCompletionStream(ctx, openai.ChatCompletionRequest{
-		Model:       c.model,
+		Model:       model,
 		Messages:    messages,
 		Temperature: req.Temperature,
-		MaxTokens:   req.MaxTokens,
+		MaxTokens:   maxTokens,
 		Stream:      true,
 	})
 	if err != nil {
@@ -306,6 +319,7 @@ func (c *OpenAIClient) CreateChatCompletionWithToolLoop(
 	handler ToolCallHandler,
 	maxSteps int,
 ) (*ChatCompletionResponse, error) {
+	ctx, model, maxTokens := c.requestOptions(ctx, req.Model, req.MaxTokens, req.ThinkingMode, req.ReasoningEffort)
 	if maxSteps <= 0 {
 		maxSteps = 5
 	}
@@ -318,10 +332,10 @@ func (c *OpenAIClient) CreateChatCompletionWithToolLoop(
 
 	for step := 0; step < maxSteps; step++ {
 		apiReq := openai.ChatCompletionRequest{
-			Model:       c.model,
+			Model:       model,
 			Messages:    messages,
 			Temperature: req.Temperature,
-			MaxTokens:   req.MaxTokens,
+			MaxTokens:   maxTokens,
 		}
 		if len(openaiTools) > 0 {
 			apiReq.Tools = openaiTools
@@ -394,6 +408,7 @@ func (c *OpenAIClient) StreamChatCompletionWithToolLoop(
 	maxSteps int,
 	callback func(string) error,
 ) error {
+	ctx, model, maxTokens := c.requestOptions(ctx, req.Model, req.MaxTokens, req.ThinkingMode, req.ReasoningEffort)
 	if maxSteps <= 0 {
 		maxSteps = 5
 	}
@@ -408,10 +423,10 @@ func (c *OpenAIClient) StreamChatCompletionWithToolLoop(
 
 	for step := 0; step < maxSteps; step++ {
 		apiReq := openai.ChatCompletionRequest{
-			Model:       c.model,
+			Model:       model,
 			Messages:    messages,
 			Temperature: req.Temperature,
-			MaxTokens:   req.MaxTokens,
+			MaxTokens:   maxTokens,
 		}
 		if len(openaiTools) > 0 {
 			apiReq.Tools = openaiTools

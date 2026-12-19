@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	openai "github.com/sashabaranov/go-openai"
 	"github.com/songhanxu/wiseinvest/internal/domain/model"
+	"github.com/songhanxu/wiseinvest/internal/infrastructure/config"
 	"github.com/songhanxu/wiseinvest/internal/infrastructure/llm"
 )
 
@@ -65,6 +67,22 @@ func TestFilingInsightsAreScopedToOwnedUSWatchlistAndDay(t *testing.T) {
 	}
 }
 
+func TestFilingInsightRegeneratesAfterProModelChange(t *testing.T) {
+	h := &StockHandler{insights: make(map[string]FilingInsight), llmClient: llm.NewOpenAIClient(config.OpenAIConfig{ModelPro: "deepseek-v4-pro"})}
+	day := "2026-10-29"
+	h.insights[insightKey(7, day, "AAPL")] = FilingInsight{Code: "AAPL", Day: day, Status: "ready", Content: "旧模型解读"}
+	if row, err := h.insightStatus(context.Background(), 7, day, "AAPL"); err != nil || row.Status != "unavailable" {
+		t.Fatalf("old model result stayed visible: %+v %v", row, err)
+	}
+	if claimed, err := h.claimInsight(context.Background(), 7, day, "AAPL"); err != nil || !claimed {
+		t.Fatalf("Pro model refresh was not claimed: %v %v", claimed, err)
+	}
+	h.saveInsight(FilingInsight{Code: "AAPL", Day: day, Model: "deepseek-v4-pro", Status: "ready", Content: "新模型解读"}, 7)
+	if row, err := h.insightStatus(context.Background(), 7, day, "AAPL"); err != nil || row.Content != "新模型解读" {
+		t.Fatalf("Pro model result was not visible: %+v %v", row, err)
+	}
+}
+
 func TestFilingInsightRefreshRejectsUnownedSymbol(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "test-key")
 	repo := &alertWatchlistRepo{items: map[uint][]model.WatchlistItem{7: {{Market: "us_stock", StockCode: "AAPL"}}, 8: {{Market: "us_stock", StockCode: "NVDA"}}}}
@@ -77,6 +95,43 @@ func TestFilingInsightRefreshRejectsUnownedSymbol(t *testing.T) {
 	h.RefreshFilingInsights(c)
 	if response.Code != http.StatusForbidden {
 		t.Fatalf("cross-user analysis request allowed: %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestFilingInsightRefreshRequiresOneExplicitStock(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "test-key")
+	h := &StockHandler{llmClient: &llm.OpenAIClient{}}
+	for _, body := range []string{`{}`, `{"codes":["AAPL","NVDA"]}`} {
+		response := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(response)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/stocks/watchlist/filing-insights/refresh", strings.NewReader(body))
+		c.Request.Header.Set("Content-Type", "application/json")
+		c.Set("userID", uint(7))
+		h.RefreshFilingInsights(c)
+		if response.Code != http.StatusBadRequest {
+			t.Fatalf("bulk analysis request was accepted: %d %s", response.Code, response.Body.String())
+		}
+	}
+}
+
+func TestFilingInsightsAllowOwnedAccountHoldingWithoutLeakingItToOtherUsers(t *testing.T) {
+	repo := &alertWatchlistRepo{items: map[uint][]model.WatchlistItem{7: {{Market: "us_stock", StockCode: "AAPL"}}}}
+	account := &AccountHandler{
+		cfg: config.BitgetConfig{APIKey: "key", APISecret: "secret", Passphrase: "pass", OwnerUserID: 7, AccountName: "Bitget"},
+		loader: func(context.Context) (HoldingsSnapshot, error) {
+			return HoldingsSnapshot{AccountID: "bitget", Complete: true, AsOf: time.Now().Format(time.RFC3339), Holdings: []AccountHolding{{StockResponse: StockResponse{ID: "NVDA", Market: "us_stock"}}, {StockResponse: StockResponse{ID: "BTC", Market: "crypto"}}}}, nil
+		},
+	}
+	h := &StockHandler{watchlistRepo: repo, accountHandler: account}
+	codes, err := h.insightSelectedCodes(context.Background(), 7, []string{"NVDA", "AAPL", "NVDA"})
+	if err != nil || len(codes) != 2 || codes[0] != "AAPL" || codes[1] != "NVDA" {
+		t.Fatalf("owned watchlist and holding symbols were not selected: %v %v", codes, err)
+	}
+	if _, err := h.insightSelectedCodes(context.Background(), 8, []string{"NVDA"}); !errors.Is(err, errInsightNotOwned) {
+		t.Fatalf("another user accessed account insight: %v", err)
+	}
+	if _, err := h.insightSelectedCodes(context.Background(), 7, []string{"BTC"}); !errors.Is(err, errInsightNotOwned) {
+		t.Fatalf("non-stock holding accessed filing insight: %v", err)
 	}
 }
 

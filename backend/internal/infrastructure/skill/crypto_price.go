@@ -150,7 +150,7 @@ func (s *CryptoPriceSkill) executeBinance(ctx context.Context, input map[string]
 	symbolsJSON := "[\"" + strings.Join(binanceSymbols, "\",\"") + "\"]"
 	apiURL := fmt.Sprintf("https://data-api.binance.vision/api/v3/ticker/24hr?symbols=%s", url.QueryEscape(symbolsJSON))
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := sharedHTTPClient
 	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct ChatTabView: View {
+    @EnvironmentObject private var authState: AuthState
     @ObservedObject var coordinator: AppCoordinator
     @StateObject private var viewModel = ChatTabViewModel()
     @State private var showGroupChat = false
@@ -11,7 +12,10 @@ struct ChatTabView: View {
             ZStack {
                 Color.primaryBackground.ignoresSafeArea()
 
-                ScrollView {
+                if !authState.isAuthenticated {
+                    SignInGate(feature: "AI 对话")
+                        .padding(20)
+                } else { ScrollView {
                     VStack(spacing: 0) {
                         groupChatRow
 
@@ -21,7 +25,7 @@ struct ChatTabView: View {
 
                         agentConversationList
                     }
-                }
+                } }
             }
             .navigationTitle("对话")
             .navigationBarTitleDisplayMode(.large)
@@ -46,7 +50,7 @@ struct ChatTabView: View {
                 )
             }
         }
-        .onAppear { viewModel.refresh() }
+        .onAppear { if authState.isAuthenticated { viewModel.refresh() } }
     }
 
     // MARK: - Group Chat Row (first in list)
@@ -81,7 +85,7 @@ struct ChatTabView: View {
     private var groupAvatarView: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 14)
-                .fill(Color(hex: "1A1F3A"))
+                .fill(Color.marketIconBackground)
 
             LazyVGrid(
                 columns: [GridItem(.fixed(21)), GridItem(.fixed(21))],
@@ -90,7 +94,7 @@ struct ChatTabView: View {
                 ForEach(GroupChatAgent.allAgents.prefix(4)) { agent in
                     ZStack {
                         Circle()
-                            .fill(agent.color.opacity(0.85))
+                            .fill(Color.textSecondary.opacity(0.7))
                         Image(systemName: agent.icon)
                             .font(.system(size: 9))
                             .foregroundColor(.white)
@@ -151,17 +155,13 @@ struct ChatTabView: View {
             HStack(spacing: 14) {
                 // Market icon
                 ZStack {
-                    LinearGradient(
-                        colors: market.gradientColors,
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                    .frame(width: 52, height: 52)
-                    .cornerRadius(14)
+                    RoundedRectangle(cornerRadius: 14)
+                        .fill(Color.marketIconBackground)
+                        .frame(width: 52, height: 52)
 
                     Image(systemName: market.icon)
                         .font(.system(size: 22))
-                        .foregroundColor(.white)
+                        .foregroundColor(.accentBlue)
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
