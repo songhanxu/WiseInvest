@@ -26,7 +26,9 @@ func RateLimit(maxRequests int, window time.Duration) gin.HandlerFunc {
 
 	return func(c *gin.Context) {
 		key := "ip:" + c.ClientIP()
-		if uid, exists := c.Get("user_id"); exists {
+		if uid, exists := c.Get("userID"); exists && uid != uint(0) {
+			key = fmt.Sprintf("u:%v", uid)
+		} else if uid, exists := c.Get("user_id"); exists {
 			key = fmt.Sprintf("u:%v", uid)
 		}
 

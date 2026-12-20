@@ -1987,9 +1987,10 @@ function ProfilePanel({
           <UserCircle size={22} />
           <div>
             <h3>{token ? (user?.display_name || "我的账户") : "登录慧投"}</h3>
-            <p>{token ? "你的研究空间已连接" : "登录后同步自选、账户与研究记录"}</p>
+            <p>{token ? "你的研究空间已连接" : "登录后同步自选与研究记录"}</p>
           </div>
           <button onClick={token ? onLogout : onLogin}>{token ? "退出登录" : "前往登录"}</button>
+          {token && <DeleteAccountAction apiBase={apiBase} token={token} onDeleted={onLogout} />}
         </section>
 
 
@@ -1998,18 +1999,55 @@ function ProfilePanel({
         <section className="settings-card">
           <ShieldCheck size={22} />
           <div>
-            <h3>你的研究空间</h3>
-            <p>登录后同步自选列表与已绑定的实体账户。密码不会保存在浏览器中。</p>
-
+            <h3>研究参考与免责声明</h3>
+            <p>本平台展示的公开行情、财务指标与 AI 分析仅供个人学习与信息整理参考，不构成任何证券投资咨询或买卖建议。密码仅以单向加密哈希保存。</p>
           </div>
           <div className="check-list">
-            <span>多市场自选</span>
-            <span>只读持仓同步</span>
-            <span>行情与基本面研究</span>
+            <span>公开市场信息整理</span>
+            <span>非投资咨询建议</span>
+            <span>支持随时永久注销账号</span>
           </div>
         </section>
       </div>
     </section>
+  );
+}
+
+function DeleteAccountAction({ apiBase, token, onDeleted }: { apiBase: string; token: string; onDeleted: () => void }) {
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const handleDelete = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch(`${apiBase}/api/v1/auth/account`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const result = await response.json().catch(() => ({})) as { error?: string };
+      if (!response.ok) throw new Error(result.error || "注销账号失败，请稍后重试");
+      onDeleted();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "注销账号失败");
+      setBusy(false);
+    }
+  };
+
+  if (!confirming) {
+    return <button type="button" onClick={() => setConfirming(true)} style={{ marginTop: 8, opacity: 0.8 }}>注销账号</button>;
+  }
+  return (
+    <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+      <span className="form-note">确认永久注销账号并删除所有自选、提醒与研究对话吗？此操作不可撤销。</span>
+      {error && <span className="form-note" style={{ color: "var(--red)" }}>{error}</span>}
+      <div style={{ display: "flex", gap: 8 }}>
+        <button type="button" onClick={handleDelete} disabled={busy}>{busy ? "正在注销…" : "确认永久注销"}</button>
+        <button type="button" onClick={() => { setConfirming(false); setError(""); }} disabled={busy}>取消</button>
+      </div>
+    </div>
   );
 }
 

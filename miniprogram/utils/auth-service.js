@@ -29,9 +29,18 @@ function bindPhone(phone, code) {
   });
 }
 
+function deleteAccount() {
+  return request({
+    url: '/api/v1/auth/account',
+    method: 'DELETE',
+    needAuth: true,
+  });
+}
+
 module.exports = {
   wechatLogin,
   sendPhoneCode,
   phoneLogin,
   bindPhone,
+  deleteAccount,
 };

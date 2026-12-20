@@ -3,6 +3,8 @@ import Foundation
 /// Represents the authenticated user profile
 struct User: Codable, Equatable {
     let id: UInt
+    var username: String? = nil
+    var email: String? = nil
     let displayName: String
     let avatar: String
     let wechatNickname: String?
@@ -11,6 +13,8 @@ struct User: Codable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case id
+        case username
+        case email
         case displayName = "display_name"
         case avatar
         case wechatNickname = "wechat_nickname"

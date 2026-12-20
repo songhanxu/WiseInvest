@@ -780,6 +780,179 @@ func (h *AuthHandler) GetMe(c *gin.Context) {
 	c.JSON(http.StatusOK, h.userResponse(&user))
 }
 
+type resetPasswordRequest struct {
+	Email    string `json:"email"`
+	Phone    string `json:"phone"`
+	Code     string `json:"code" binding:"required"`
+	Password string `json:"password" binding:"required"`
+}
+
+// ResetPassword resets an existing account's password after verifying a one-time email or SMS code.
+// POST /api/v1/auth/password/reset
+func (h *AuthHandler) ResetPassword(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
+	var req resetPasswordRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请输入联系方式、验证码和新密码"})
+		return
+	}
+	if !h.passwordLimits.allow("reset:"+c.ClientIP(), 10) {
+		c.Header("Retry-After", "60")
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "尝试过于频繁，请一分钟后重试"})
+		return
+	}
+	email := strings.ToLower(strings.TrimSpace(req.Email))
+	phone := strings.TrimSpace(req.Phone)
+	if (email == "") == (phone == "") {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请填写已绑定的邮箱或手机号"})
+		return
+	}
+	if !smsCodePattern.MatchString(req.Code) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请输入 6 位验证码"})
+		return
+	}
+	if len(req.Password) < 10 || len(req.Password) > 72 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "密码长度应为 10 到 72 个字符"})
+		return
+	}
+	var verifier oneTimeCodeService
+	target := email
+	if email != "" {
+		address, err := mail.ParseAddress(email)
+		if err != nil || address.Address != email || len(email) > 254 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "请输入有效的邮箱地址"})
+			return
+		}
+		verifier = h.emailSvc
+	} else {
+		if !mainlandPhonePattern.MatchString(phone) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "请输入有效的中国大陆手机号"})
+			return
+		}
+		verifier = h.smsSvc
+		target = phone
+	}
+	if verifier == nil || !verifier.IsConfigured() {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "验证码服务尚未开通"})
+		return
+	}
+	ok, err := verifier.VerifyCode(c.Request.Context(), target, req.Code)
+	if errors.Is(err, auth.ErrSMSRateLimited) {
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "验证次数过多，请重新获取验证码"})
+		return
+	}
+	if err != nil {
+		h.log.Errorf("Password reset code verification failed: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "验证码验证失败"})
+		return
+	}
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "验证码错误或已过期"})
+		return
+	}
+	var user model.User
+	var lookupErr error
+	if email != "" {
+		lookupErr = h.db.Where("email = ?", email).First(&user).Error
+	} else {
+		lookupErr = h.db.Where("phone = ?", phone).First(&user).Error
+	}
+	if lookupErr != nil {
+		if errors.Is(lookupErr, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "未找到绑定该联系方式的账户"})
+			return
+		}
+		h.log.Errorf("Password reset user lookup failed: %v", lookupErr)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "重置密码失败，请稍后重试"})
+		return
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+	if err != nil {
+		h.log.Errorf("Password reset hashing failed: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "重置密码失败，请稍后重试"})
+		return
+	}
+	if err := h.db.Session(&gorm.Session{Logger: gormlogger.Default.LogMode(gormlogger.Silent)}).
+		Model(&user).Update("password_hash", string(hash)).Error; err != nil {
+		h.log.Errorf("Password reset update failed: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "重置密码失败，请稍后重试"})
+		return
+	}
+	user.PasswordHash = string(hash)
+	h.respondWithToken(c, &user)
+}
+
+// DeleteAccount permanently removes the authenticated user and all user-owned records.
+// DELETE /api/v1/auth/account
+func (h *AuthHandler) DeleteAccount(c *gin.Context) {
+	userID := c.GetUint("userID")
+	if userID == 0 {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "未登录或会话已失效"})
+		return
+	}
+	var user model.User
+	if err := h.db.First(&user, userID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "账户不存在或已注销"})
+			return
+		}
+		h.log.Errorf("Account deletion lookup failed: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "账号注销失败，请稍后重试"})
+		return
+	}
+
+	err := h.db.Transaction(func(tx *gorm.DB) error {
+		if tx.Migrator().HasTable(&model.Conversation{}) {
+			var convIDs []uint
+			if err := tx.Unscoped().Model(&model.Conversation{}).Where("user_id = ?", userID).Pluck("id", &convIDs).Error; err != nil {
+				return err
+			}
+			if len(convIDs) > 0 {
+				if tx.Migrator().HasTable(&model.Message{}) {
+					if err := tx.Unscoped().Where("conversation_id IN ?", convIDs).Delete(&model.Message{}).Error; err != nil {
+						return err
+					}
+				}
+				if tx.Migrator().HasTable(&model.AgentSession{}) {
+					if err := tx.Unscoped().Where("conversation_id IN ?", convIDs).Delete(&model.AgentSession{}).Error; err != nil {
+						return err
+					}
+				}
+			}
+			if err := tx.Unscoped().Where("user_id = ?", userID).Delete(&model.Conversation{}).Error; err != nil {
+				return err
+			}
+		}
+		if tx.Migrator().HasTable(&model.WatchlistItem{}) {
+			if err := tx.Unscoped().Where("user_id = ?", userID).Delete(&model.WatchlistItem{}).Error; err != nil {
+				return err
+			}
+		}
+		if tx.Migrator().HasTable(&model.PriceAlert{}) {
+			if err := tx.Unscoped().Where("user_id = ?", userID).Delete(&model.PriceAlert{}).Error; err != nil {
+				return err
+			}
+		}
+		if tx.Migrator().HasTable(&model.PriceAlertSettings{}) {
+			if err := tx.Unscoped().Where("user_id = ?", userID).Delete(&model.PriceAlertSettings{}).Error; err != nil {
+				return err
+			}
+		}
+		if tx.Migrator().HasTable(&model.DeviceToken{}) {
+			if err := tx.Unscoped().Where("user_id = ?", userID).Delete(&model.DeviceToken{}).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Unscoped().Delete(&user).Error
+	})
+	if err != nil {
+		h.log.Errorf("Account deletion transaction failed for user %d: %v", userID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "账号注销失败，请稍后重试"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"message": "账号及关联数据已永久注销"})
+}
+
 // ─── Helper ───────────────────────────────────────────────────────────────────
 
 type userResponse struct {

@@ -13,9 +13,20 @@
         <button class="wechat-btn" loading="{{isLoading}}" disabled="{{isLoading || phone.length !== 11 || code.length !== 6}}" bindtap="loginWithPhone">手机号登录</button>
         <button class="login-alternate" bindtap="switchMode">返回微信登录</button>
       </block>
+      <view class="agreement-row">
+        <view class="agreement-check {{agreed ? 'is-checked' : ''}}" bindtap="toggleAgree" role="checkbox" aria-checked="{{agreed}}">{{agreed ? '✓' : ''}}</view>
+        <view class="agreement-copy">
+          <text bindtap="toggleAgree">我已阅读并同意</text>
+          <text class="agreement-link" data-doc="terms" bindtap="openLegalDoc">《用户协议》</text>
+          <text>、</text>
+          <text class="agreement-link" data-doc="privacy" bindtap="openLegalDoc">《隐私政策》</text>
+          <text>与</text>
+          <text class="agreement-link" data-doc="disclaimer" bindtap="openLegalDoc">《免责声明》</text>
+        </view>
+      </view>
       <button class="login-alternate" bindtap="tryApp">先试用，稍后登录</button>
     </view>
-
+    <view class="disclaimer-note">免责声明：公开市场行情与 AI 研究摘要仅供个人学习参考，不构成任何投资建议。</view>
   </view>
 </view>
 

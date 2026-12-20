@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -180,6 +181,7 @@ func (h *ConversationHandler) SendMessageStream(c *gin.Context) {
 	c.Header("Cache-Control", "no-cache")
 	c.Header("Connection", "keep-alive")
 	c.Header("Transfer-Encoding", "chunked")
+	c.Header("X-Accel-Buffering", "no")
 
 	// Get response writer
 	w := c.Writer
@@ -189,8 +191,21 @@ func (h *ConversationHandler) SendMessageStream(c *gin.Context) {
 		return
 	}
 
-	// Create buffered writer
+	// Synchronized buffered writer shared by stream chunks and the 5s heartbeat goroutine.
 	writer := bufio.NewWriter(w)
+	var writeMu sync.Mutex
+	writeFrame := func(frame string) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		if _, err := writer.WriteString(frame); err != nil {
+			return err
+		}
+		if err := writer.Flush(); err != nil {
+			return err
+		}
+		flusher.Flush()
+		return nil
+	}
 
 	// Stream callback
 	callback := func(content string) error {
@@ -208,28 +223,24 @@ func (h *ConversationHandler) SendMessageStream(c *gin.Context) {
 		if err != nil {
 			return err
 		}
-		_, err = fmt.Fprintf(writer, "data: %s\n\n", jsonBytes)
-		if err != nil {
-			return err
-		}
-		writer.Flush()
-		flusher.Flush()
-		return nil
+		return writeFrame(fmt.Sprintf("data: %s\n\n", jsonBytes))
 	}
 
 	// Heartbeat goroutine: sends SSE comment lines every 5 s so the iOS URLSession
 	// does not cancel the request while the agent is pre-fetching context data.
 	// SSE comment lines (": ...") are ignored by the client-side parser.
 	heartbeatDone := make(chan struct{})
+	heartbeatExited := make(chan struct{})
 	go func() {
+		defer close(heartbeatExited)
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-ticker.C:
-				fmt.Fprintf(writer, ": heartbeat\n\n")
-				writer.Flush()
-				flusher.Flush()
+				if err := writeFrame(": heartbeat\n\n"); err != nil {
+					return
+				}
 			case <-heartbeatDone:
 				return
 			case <-c.Request.Context().Done():
@@ -248,19 +259,16 @@ func (h *ConversationHandler) SendMessageStream(c *gin.Context) {
 	}, callback)
 
 	close(heartbeatDone)
+	<-heartbeatExited
 
 	if err != nil {
 		h.logger.WithField("error", err).Error("Failed to stream message")
-		fmt.Fprintf(writer, "data: {\"error\": \"Failed to stream message\"}\n\n")
-		writer.Flush()
-		flusher.Flush()
+		_ = writeFrame("data: {\"error\": \"Failed to stream message\"}\n\n")
 		return
 	}
 
 	// Send done signal
-	fmt.Fprintf(writer, "data: [DONE]\n\n")
-	writer.Flush()
-	flusher.Flush()
+	_ = writeFrame("data: [DONE]\n\n")
 }
 
 // GetAvailableAgents handles GET /api/v1/agents

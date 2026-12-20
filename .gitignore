@@ -26,6 +26,9 @@ frontend/tsconfig.tsbuildinfo
 *.p8
 *.bak
 certbot/
+backups/
+*.sql
+*.sql.gz
 
 # ── macOS ───────────────────────────────────────────────────────
 .DS_Store

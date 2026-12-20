@@ -9,6 +9,11 @@ services:
     image: postgres:15-alpine
     container_name: wiseinvest-db
     restart: always
+    logging: &default-logging
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
     environment:
       POSTGRES_USER: wiseinvest
       POSTGRES_PASSWORD: ${DB_PASSWORD:-wiseinvest}
@@ -28,6 +33,7 @@ services:
     image: redis:7-alpine
     container_name: wiseinvest-redis
     restart: always
+    logging: *default-logging
     command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
     volumes:
       - redis_data:/data
@@ -46,6 +52,7 @@ services:
       dockerfile: Dockerfile
     container_name: wiseinvest-api
     restart: always
+    logging: *default-logging
     env_file:
       - ./backend/.env.production
     environment:
@@ -55,6 +62,11 @@ services:
       - REDIS_PORT=6379
     ports:
       - "127.0.0.1:8080:8080"    # 仅 Nginx 反代访问
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
     depends_on:
       postgres:
         condition: service_healthy
@@ -69,6 +81,7 @@ services:
     image: wiseinvest-nginx:local
     container_name: wiseinvest-nginx
     restart: always
+    logging: *default-logging
     ports:
       - "80:80"
       - "443:443"
@@ -78,6 +91,11 @@ services:
       - ./personal-assistant-demo:/srv/personal-assistant-demo:ro
       - /home/ubuntu/ssl/hanxusong.asia_bundle.pem:/etc/nginx/certs/hanxusong.asia_bundle.pem:ro
       - /home/ubuntu/ssl/hanxusong.asia.key:/etc/nginx/certs/hanxusong.asia.key:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/health || exit 1"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
     depends_on:
       - backend
 

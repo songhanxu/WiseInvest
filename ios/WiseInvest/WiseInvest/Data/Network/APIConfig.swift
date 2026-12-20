@@ -2,31 +2,40 @@ import Foundation
 
 /// Backend API configuration
 enum APIConfig {
-
-    // MARK: - 📝 在这里修改配置
-
-    /// 本地局域网模式：Mac 的 IP 地址（真机同 Wi-Fi 时使用）
-    /// 运行 `ipconfig getifaddr en0` 查看当前 IP
-    static let localDeviceHost = "30.22.158.12"
+    static let productionURL = "https://hanxusong.asia"
     static let localPort = 8080
+    private static let overrideStorageKey = "wiseinvest_custom_api_base_url"
 
-    /// 公网模式：生产 HTTPS 域名（手机随处可用）
-    static let tunnelURL: String? = "https://hanxusong.asia"
-
-    // MARK: - 自动选择 URL（无需手动修改）
-
-    static var baseURL: String {
-        // 如果配置了 Tunnel URL，优先使用（真机随处可用）
-        if let tunnel = tunnelURL, !tunnel.isEmpty {
-            return tunnel
+    static var customBaseURL: String? {
+        get {
+            let raw = UserDefaults.standard.string(forKey: overrideStorageKey)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return raw.isEmpty ? nil : raw.replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
         }
-        // 模拟器始终用 localhost
+        set {
+            let trimmed = newValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if trimmed.isEmpty {
+                UserDefaults.standard.removeObject(forKey: overrideStorageKey)
+            } else {
+                let normalized = trimmed.replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
+                UserDefaults.standard.set(normalized, forKey: overrideStorageKey)
+            }
+        }
+    }
+
+    static var defaultBaseURL: String {
         #if targetEnvironment(simulator)
         return "http://localhost:\(localPort)"
         #else
-        // 真机：同一 Wi-Fi 下用局域网 IP
-        return "http://\(localDeviceHost):\(localPort)"
+        return productionURL
         #endif
+    }
+
+    static var baseURL: String {
+        if let override = customBaseURL {
+            return override
+        }
+        return defaultBaseURL
     }
 
     /// WebSocket URL — auto-derived from baseURL (http→ws, https→wss)
@@ -37,6 +46,6 @@ enum APIConfig {
         } else if base.hasPrefix("http://") {
             return "ws://" + base.dropFirst("http://".count) + "/api/v1/ws"
         }
-        return "ws://" + base + "/api/v1/ws"
+        return "wss://" + base + "/api/v1/ws"
     }
 }

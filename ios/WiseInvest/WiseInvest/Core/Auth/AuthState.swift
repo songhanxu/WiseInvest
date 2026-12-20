@@ -89,6 +89,12 @@ final class AuthState: ObservableObject {
         clearSession()
     }
 
+    /// Permanently wipe local account session and cached conversation records after account deletion
+    func purgeLocalAccountData() {
+        UserDefaults.standard.removeObject(forKey: "conversations")
+        signOut()
+    }
+
     func startTrial() { isGuest = true }
     func showLogin() { isGuest = false }
 

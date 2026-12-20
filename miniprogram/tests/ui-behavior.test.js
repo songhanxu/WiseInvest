@@ -22,6 +22,7 @@ function fixture(file, { records = [], authenticated = true, api = {} } = {}) {
   };
   const storage = {
     loadConversations: () => conversations,
+    saveConversations(list) { conversations = list || []; },
     removeConversationById(id) { conversations = conversations.filter(item => item.id !== id); },
     upsertConversation(item) { conversations = [item, ...conversations.filter(row => row.id !== item.id)]; },
   };
@@ -74,6 +75,23 @@ test('home allows trial browsing and offers a login entry', () => {
   const owner = fixture('pages/home/home.js');
   owner.page.onTapMarket({ detail: markets.MARKETS[1] });
   assert.equal(owner.events[0].url, '/pages/market/market?market=us_stock');
+});
+
+test('home account menu supports permanent account deletion and purges local conversations', async () => {
+  const deletedCalls = [];
+  const owner = fixture('pages/home/home.js', {
+    records: [{ id: 'c1', agentType: 'us_stock', title: 'Apple' }],
+    api: { request: async (opts) => { deletedCalls.push(opts); return { message: 'ok' }; } },
+  });
+  owner.page.openAccountMenu();
+  const sheet = owner.events.find((item) => item && item.itemList);
+  assert.deepEqual([...sheet.itemList], ['研究参考与免责声明', '退出登录', '注销账号']);
+  await sheet.success({ tapIndex: 2 });
+  await new Promise(setImmediate);
+  assert.equal(deletedCalls[0].url, '/api/v1/auth/account');
+  assert.equal(deletedCalls[0].method, 'DELETE');
+  assert.equal(owner.records().length, 0);
+  assert.ok(owner.events.includes('logout'));
 });
 
 test('opening an agent only displays the welcome message without creating history', async () => {

@@ -47,6 +47,7 @@ func NewRouter(
 		{
 			authGroup.POST("/register", authHandler.Register)
 			authGroup.POST("/login", authHandler.Login)
+			authGroup.POST("/password/reset", authHandler.ResetPassword)
 			authGroup.POST("/email/send-code", authHandler.SendEmailCode)
 			authGroup.POST("/email/login", authHandler.EmailLogin)
 			authGroup.POST("/wechat/login", authHandler.WeChatLogin)
@@ -63,6 +64,7 @@ func NewRouter(
 			authProtected.POST("/email/bind", authHandler.BindEmail)
 			authProtected.GET("/me", authHandler.GetMe)
 			authProtected.POST("/refresh", authHandler.RefreshSession)
+			authProtected.DELETE("/account", authHandler.DeleteAccount)
 		}
 
 		// ── Agents (public) ───────────────────────────────────────────────
@@ -116,6 +118,7 @@ func NewRouter(
 			}
 
 			messages := protected.Group("/messages")
+			messages.Use(middleware.RateLimit(20, time.Minute))
 			{
 				messages.POST("", conversationHandler.SendMessage)
 				messages.POST("/stream", conversationHandler.SendMessageStream)
@@ -139,7 +142,7 @@ func NewRouter(
 				watchlist.POST("/watchlist", stockHandler.AddToWatchlist)
 				watchlist.DELETE("/watchlist", stockHandler.RemoveFromWatchlist)
 				watchlist.GET("/watchlist/filing-insights", stockHandler.GetFilingInsights)
-				watchlist.POST("/watchlist/filing-insights/refresh", stockHandler.RefreshFilingInsights)
+				watchlist.POST("/watchlist/filing-insights/refresh", middleware.RateLimit(10, time.Minute), stockHandler.RefreshFilingInsights)
 			}
 		}
 	}
