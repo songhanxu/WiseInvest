@@ -1,5 +1,5 @@
-# Optional override to attach WiseInvest's shared nginx to app_gateway
-# so /wayfinder/ and /studypal/ can proxy to sibling containers.
+# 兼容保留：docker-compose.yml 已默认将 wiseinvest-nginx 接入 app_gateway。
+# 旧命令若显式传入 -f docker-compose.gateway.yml 仍可幂等合并。
 services:
   nginx:
     networks:

@@ -8,8 +8,10 @@ cd "$PROJECT_DIR"
 fail() { printf '错误：%s\n' "$*" >&2; exit 1; }
 
 DOMAIN="${WISEINVEST_DOMAIN:-hanxusong.asia}"
-CERT_FILE="/home/ubuntu/ssl/hanxusong.asia_bundle.pem"
-KEY_FILE="/home/ubuntu/ssl/hanxusong.asia.key"
+SSL_DIR="${WISEINVEST_SSL_DIR:-/home/ubuntu/ssl}"
+CERT_FILE="$SSL_DIR/hanxusong.asia_bundle.pem"
+KEY_FILE="$SSL_DIR/hanxusong.asia.key"
+export WISEINVEST_SSL_DIR="$SSL_DIR"
 
 [[ -f docker-compose.yml ]] || fail '找不到 docker-compose.yml'
 [[ -f backend/.env.production ]] || fail '请先配置 backend/.env.production'
@@ -43,6 +45,7 @@ else
 fi
 # 固定项目和配置文件，避免 COMPOSE_FILE 等环境变量选中其他服务。
 COMPOSE+=(-f "$PROJECT_DIR/docker-compose.yml" --project-directory "$PROJECT_DIR")
+"${DOCKER[@]}" network inspect app_gateway >/dev/null 2>&1 || "${DOCKER[@]}" network create app_gateway >/dev/null
 
 for service in postgres redis; do
     container_id="$("${COMPOSE[@]}" ps -q "$service")"
@@ -83,10 +86,6 @@ wait_for_https() {
 	printf 'HTTPS 健康检查超时：https://%s/health\n' "$DOMAIN" >&2
 	return 1
 }
-
-if command -v ufw >/dev/null 2>&1; then
-	if [[ "$EUID" -eq 0 ]]; then ufw allow 443/tcp >/dev/null; else sudo ufw allow 443/tcp >/dev/null; fi
-fi
 
 printf '[1/5] 构建后端和前端镜像…\n'
 "${COMPOSE[@]}" build backend

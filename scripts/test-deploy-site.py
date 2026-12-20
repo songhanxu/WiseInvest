@@ -18,8 +18,14 @@ if name == 'curl':
     if args[-1].endswith('/'):
         print('wrong site' if os.environ.get('WRONG_SITE') else '<title>个人工具助手 · Hanxu Song</title>')
     sys.exit(0)
-if name == 'docker' and args in (['info'], ['image', 'inspect', 'wiseinvest-nginx:local']):
+if name == 'docker' and args in (
+    ['info'],
+    ['image', 'inspect', 'wiseinvest-nginx:local'],
+    ['network', 'create', 'app_gateway'],
+):
     sys.exit(0)
+if name == 'docker' and args == ['network', 'inspect', 'app_gateway']:
+    sys.exit(1 if os.environ.get('MISSING_GATEWAY') else 0)
 if name == 'docker':
     assert args.pop(0) == 'compose'
 if args == ['version']:
@@ -82,6 +88,11 @@ class SiteDeployTests(unittest.TestCase):
         result, _ = self.run_site(WRONG_SITE='1')
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn('首页已切换', result.stdout)
+
+    def test_missing_app_gateway_network_is_created(self):
+        result, calls = self.run_site(MISSING_GATEWAY='1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(['docker', 'network', 'create', 'app_gateway'], calls)
 
 
 if __name__ == '__main__':

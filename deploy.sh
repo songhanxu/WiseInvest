@@ -11,8 +11,10 @@ PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$PROJECT_DIR"
 
 DOMAIN="${WISEINVEST_DOMAIN:-hanxusong.asia}"
-CERT_FILE="/home/ubuntu/ssl/hanxusong.asia_bundle.pem"
-KEY_FILE="/home/ubuntu/ssl/hanxusong.asia.key"
+SSL_DIR="${WISEINVEST_SSL_DIR:-/home/ubuntu/ssl}"
+CERT_FILE="$SSL_DIR/hanxusong.asia_bundle.pem"
+KEY_FILE="$SSL_DIR/hanxusong.asia.key"
+export WISEINVEST_SSL_DIR="$SSL_DIR"
 
 # 已运行的实例共用日常更新流程，避免两个入口的兼容逻辑再次分叉。
 if [ -f backend/.env.production ] && command -v docker >/dev/null; then
@@ -134,12 +136,21 @@ if [ ! -f "$CERT_FILE" ] || [ ! -f "$KEY_FILE" ]; then
 fi
 
 # 检查 JWT_SECRET 是否已修改
-if grep -q "CHANGE_ME_TO_A_RANDOM_32_CHAR_STRING" backend/.env.production; then
+if grep -Eq "^JWT_SECRET=(change-me-in-production|CHANGE_ME_TO_A_RANDOM_32_CHAR_STRING)$" backend/.env.production; then
     echo -e "${YELLOW}⚠️  自动生成 JWT_SECRET ...${NC}"
     JWT=$(openssl rand -hex 32)
-    sed -i "s/CHANGE_ME_TO_A_RANDOM_32_CHAR_STRING/$JWT/" backend/.env.production
+    TMP_ENV=$(mktemp)
+    chmod 600 "$TMP_ENV"
+    awk -v jwt="$JWT" '/^JWT_SECRET=/ { print "JWT_SECRET=" jwt; next } { print }' backend/.env.production > "$TMP_ENV"
+    mv "$TMP_ENV" backend/.env.production
+    chmod 600 backend/.env.production
     echo -e "${GREEN}✓ JWT_SECRET 已自动生成${NC}"
 fi
+
+# 确保三项目共享网关网络 app_gateway 存在
+DOCKER_NET=(sudo docker)
+if docker info >/dev/null 2>&1; then DOCKER_NET=(docker); fi
+"${DOCKER_NET[@]}" network inspect app_gateway >/dev/null 2>&1 || "${DOCKER_NET[@]}" network create app_gateway >/dev/null
 
 # 先完成构建；构建失败时不停止现有后端。
 $COMPOSE_CMD "${COMPOSE_ARGS[@]}" build backend nginx

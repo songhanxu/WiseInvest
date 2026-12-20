@@ -5,8 +5,10 @@ PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$PROJECT_DIR"
 fail() { printf '错误：%s\n' "$*" >&2; exit 1; }
 DOMAIN="${WISEINVEST_DOMAIN:-hanxusong.asia}"
-CERT_FILE="/home/ubuntu/ssl/hanxusong.asia_bundle.pem"
-KEY_FILE="/home/ubuntu/ssl/hanxusong.asia.key"
+SSL_DIR="${WISEINVEST_SSL_DIR:-/home/ubuntu/ssl}"
+CERT_FILE="$SSL_DIR/hanxusong.asia_bundle.pem"
+KEY_FILE="$SSL_DIR/hanxusong.asia.key"
+export WISEINVEST_SSL_DIR="$SSL_DIR"
 [[ -f personal-assistant-demo/index.html ]] || fail '找不到个人工具助手页面'
 [[ -f backend/.env.production ]] || fail '找不到现有部署的 backend/.env.production'
 [[ -f "$CERT_FILE" ]] || fail '找不到现有 SSL 证书'
@@ -31,6 +33,7 @@ else
     fail '需要 Docker Compose 或 docker-compose'
 fi
 COMPOSE+=(-f "$PROJECT_DIR/docker-compose.yml" --project-directory "$PROJECT_DIR")
+"${DOCKER[@]}" network inspect app_gateway >/dev/null 2>&1 || "${DOCKER[@]}" network create app_gateway >/dev/null
 # 复用服务器已有镜像；本次只变更路由与静态目录挂载。
 "${DOCKER[@]}" image inspect wiseinvest-nginx:local >/dev/null 2>&1 || fail '未找到已部署的 Nginx 镜像，请先运行 bash deploy-update.sh'
 report_failure() {
