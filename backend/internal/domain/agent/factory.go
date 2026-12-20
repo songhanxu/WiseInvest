@@ -53,8 +53,8 @@ func (f *Factory) CreateAgent(agentType string) (Agent, error) {
 		return NewHKStockAgent(f.llmClient, f.searcher, f.usStockRegistry, f.logger), nil
 	case TypeUSStock:
 		return NewUSStockAgent(f.llmClient, f.searcher, f.usStockRegistry, f.logger), nil
-	case TypeCrypto:
-		return NewCryptoAgent(f.llmClient, f.searcher, f.cryptoRegistry, f.logger), nil
+	case TypeCrypto, TypeTradingAgent, TypeTrading:
+		return nil, fmt.Errorf("market module %s is not available", agentType)
 
 	// Group chat agent (any persona ID works; defaults to orchestrator for single-agent use)
 	case TypeGroupChat:
@@ -67,8 +67,6 @@ func (f *Factory) CreateAgent(agentType string) (Agent, error) {
 		return NewConversationAgent(f.llmClient, f.logger), nil
 	case TypeInvestmentAdvisor:
 		return NewAShareAgent(f.llmClient, f.searcher, f.aShareRegistry, f.logger), nil
-	case TypeTradingAgent, TypeTrading:
-		return NewCryptoAgent(f.llmClient, f.searcher, f.cryptoRegistry, f.logger), nil
 
 	default:
 		return nil, fmt.Errorf("unknown agent type: %s", agentType)
@@ -90,30 +88,29 @@ func (f *Factory) ValidateChatSelection(model, effort string) (llm.ChatSelection
 	return f.llmClient.ValidateChatSelection(model, effort)
 }
 
-// GetAvailableAgents returns the market modules available to users
+// GetAvailableAgents returns the public stock market research modules available to users
 func (f *Factory) GetAvailableAgents() []AgentInfo {
 	return []AgentInfo{
 		{
 			Type:        TypeAShare,
 			Name:        "A 股",
-			Description: "沪深北交所 · A股个股分析、行业研究、政策解读",
+			Description: "沪深北交所 · 财报体检、行业景气与商业模式研读",
 			Icon:        "chart.bar.xaxis",
 			Color:       "#C62828",
 		},
 		{
 			Type:        TypeUSStock,
 			Name:        "美 股",
-			Description: "NYSE/NASDAQ · 美股研究、财报分析、宏观经济",
+			Description: "NYSE/NASDAQ · SEC 一手财报深读、成长性与估值拆解",
 			Icon:        "dollarsign.circle",
 			Color:       "#1565C0",
 		},
-		{Type: TypeHKStock, Name: "港 股", Description: "港股研究 · Bitget Quanto 合约行情", Icon: "building.2", Color: "#8B5CF6"},
 		{
-			Type:        TypeCrypto,
-			Name:        "币 圈",
-			Description: "加密货币 · 现货合约分析、链上数据、DeFi研究",
-			Icon:        "bitcoinsign.circle",
-			Color:       "#E65100",
+			Type:        TypeHKStock,
+			Name:        "港 股",
+			Description: "香港交易所 · 港股财报解读、估值比较与行业研究",
+			Icon:        "building.2",
+			Color:       "#20534C",
 		},
 	}
 }

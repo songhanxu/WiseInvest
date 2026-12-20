@@ -267,15 +267,9 @@ class StockDataService: ObservableObject {
         static func availablePeriods(for market: String) -> [KLinePeriod] {
             switch market.lowercased() {
             case "us_stock", "hk_stock":
-                // Bitget stock tokens / Quanto support intraday bars.
                 return allCases
             case "a_share":
-                // A-share: Sina API supports intraday periods but not 4h
-                // (4h K-line = daily K-line due to 4h trading day)
                 return [.m5, .m15, .m30, .h1, .d1, .w1]
-            case "crypto":
-                // Crypto (Binance) supports all periods including 4h
-                return allCases
             default:
                 return allCases
             }

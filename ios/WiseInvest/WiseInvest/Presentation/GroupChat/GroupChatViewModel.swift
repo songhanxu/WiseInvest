@@ -102,7 +102,9 @@ class GroupChatViewModel: ObservableObject {
         let mentionMap: [(String, String)] = [
             ("@主持人", "orchestrator"),
             ("@价值派", "value"),
+            ("@景气派", "trend"),
             ("@趋势派", "trend"),
+            ("@排雷派", "quant"),
             ("@量化派", "quant"),
         ]
 
@@ -114,7 +116,7 @@ class GroupChatViewModel: ObservableObject {
         // Check for specific individual mentions
         var mentioned: [String] = []
         for (mention, id) in mentionMap where mention != "@主持人" {
-            if text.contains(mention) { mentioned.append(id) }
+            if text.contains(mention) && !mentioned.contains(id) { mentioned.append(id) }
         }
         return mentioned.isEmpty ? [] : mentioned
     }
@@ -124,7 +126,7 @@ class GroupChatViewModel: ObservableObject {
     private func appendWelcome() {
         let welcome = GroupChatMessage(
             agentId: GroupChatAgent.orchestrator.id,
-            content: "欢迎来到慧投圆桌！这里汇聚了**价值派**、**趋势派**、**量化派**三位分析师。\n\n发送消息即可开始圆桌讨论，@主持人 可让所有人参与，也可直接 @价值派、@趋势派、@量化派 单独咨询。",
+            content: "欢迎来到慧投圆桌！这里汇聚了**价值派**（看商业模式与财报质量）、**景气派**（看行业周期与预期差）与**排雷派**（专职反方泼冷水挑刺）。\n\n发送公司名称或研究问题即可开始多空交叉审视，也可点击下方 `@排雷派` 单独给心仪标的泼盆冷水。",
             isStreaming: false
         )
         messages.append(welcome)

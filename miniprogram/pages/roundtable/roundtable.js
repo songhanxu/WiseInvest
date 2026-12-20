@@ -4,11 +4,13 @@ const { loadConversations, upsertConversation } = require('../../utils/storage')
 const { renderMarkdown } = require('../../utils/markdown');
 
 const agents = [
-  { id: 'orchestrator', name: '主持人' }, { id: 'value', name: '价值派' },
-  { id: 'trend', name: '趋势派' }, { id: 'quant', name: '量化派' },
+  { id: 'orchestrator', name: '主持人', aliases: [] },
+  { id: 'value', name: '价值派', aliases: [] },
+  { id: 'trend', name: '景气派', aliases: ['趋势派'] },
+  { id: 'quant', name: '排雷派', aliases: ['量化派'] },
 ];
 const createID = () => `${Date.now()}_${Math.random().toString(16).slice(2)}`;
-const welcome = '欢迎来到慧投圆桌。主持人、价值派、趋势派和量化派会从不同角度讨论你的问题。选择参与角色，或输入 @ 指定发言人；@所有人 邀请全部角色。';
+const welcome = '欢迎来到慧投圆桌。主持人、价值派、景气派和排雷派（魔鬼代言人）会从多空不同视角审视你的问题。可输入 @排雷派 单独给心仪公司泼盆冷水，或 @所有人 邀请全部角色。';
 
 Page(themedPage({
   data: { agents, participants: [], messages: [{ id: 'welcome', role: 'assistant', name: '慧投圆桌', content: welcome, html: renderMarkdown(welcome) }],
@@ -18,6 +20,9 @@ Page(themedPage({
     const windowInfo = wx.getWindowInfo ? wx.getWindowInfo() : {};
     this.setData({ windowHeight: windowInfo.windowHeight || 812 });
     if (!getApp().isAuthenticated()) { this.setData({ guest: true }); return; }
+    if (options && options.prompt) {
+      this.setData({ input: decodeURIComponent(options.prompt) });
+    }
     const saved = loadConversations().find((row) => row.id === options.conversationId && row.agentType === 'group_chat');
     if (saved) this.setData({ conversationId: saved.id, backendId: saved.backendConversationId || 0,
       messages: (saved.messages || []).map((message) => ({ ...message, html: renderMarkdown(message.content) })) });
@@ -43,7 +48,9 @@ Page(themedPage({
   async send() {
     const content = this.data.input.trim();
     if (!content || this.data.busy) return;
-    const mentioned = agents.filter((agent) => content.includes(`@${agent.name}`)).map((agent) => agent.id);
+    const mentioned = agents
+      .filter((agent) => content.includes(`@${agent.name}`) || (agent.aliases || []).some((alias) => content.includes(`@${alias}`)))
+      .map((agent) => agent.id);
     const participants = /@(?:所有人|all\b)/i.test(content) ? [] : mentioned.length ? mentioned : this.data.participants;
     this.setData({ busy: true, error: '', progress: '正在连接圆桌…', participants,
       agents: agents.map((item) => ({ ...item, selected: participants.includes(item.id) })) });

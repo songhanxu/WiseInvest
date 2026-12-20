@@ -213,7 +213,7 @@ struct GroupChatView: View {
     private var mentionHintStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(["@主持人", "@价值派", "@趋势派", "@量化派"], id: \.self) { mention in
+                ForEach(["@主持人", "@价值派", "@景气派", "@排雷派"], id: \.self) { mention in
                     Button(action: {
                         viewModel.inputText += mention + " "
                         isInputFocused = true

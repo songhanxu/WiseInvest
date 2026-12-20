@@ -42,6 +42,8 @@ struct StockDetailView: View {
     private let klineMaxClientRetries = 3
     /// State for the comprehensive analysis detail view (triggered by the CTA button)
     @State private var showComprehensiveAnalysis = false
+    /// State for the deep company checkup (财报成绩单 / 泼冷水排雷 / 研究逻辑卡)
+    @State private var showDeepResearch = false
     /// Cached comprehensive analysis item (from preload)
     @State private var comprehensiveItem: AIAnalysisItem?
 
@@ -161,6 +163,24 @@ struct StockDetailView: View {
                 preloadedItem: comprehensiveItem
             )
         }
+        .sheet(isPresented: $showDeepResearch) {
+            NavigationStack {
+                InvestmentResearchView(
+                    stock: InvestmentStock(
+                        id: displayStock.id,
+                        symbol: displayStock.symbol,
+                        name: displayStock.name,
+                        market: market.rawValue,
+                        currentPrice: displayStock.currentPrice,
+                        changePercent: displayStock.changePercent,
+                        currency: displayStock.currency,
+                        source: displayStock.source,
+                        quoteTime: nil,
+                        quoteAvailable: true
+                    )
+                )
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .analysisEnhancementDidComplete)) { _ in
             if let cached = preloadManager.getCachedAnalysis(stockId: stock.id, market: market),
                let comp = cached.first(where: { $0.id == "comprehensive" && !$0.detail.isEmpty }) {
@@ -208,7 +228,7 @@ struct StockDetailView: View {
                     Circle()
                         .fill(tradingStatusColor)
                         .frame(width: 5, height: 5)
-                    Text(displayStock.source == "bitget" ? (displayStock.productType == "quanto_perpetual" ? "Quanto · 24h" : "股票代币 · 24h") : tradingStatus.label)
+                    Text(tradingStatus.label)
                         .font(.system(size: 10))
                         .foregroundColor(.textTertiary)
                 }
@@ -216,8 +236,22 @@ struct StockDetailView: View {
 
             Spacer()
 
-            // Only show watchlist star for regular stocks, not indices
+            // Only show research & watchlist buttons for regular stocks, not indices
             if !stock.isIndex {
+                Button(action: { showDeepResearch = true }) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "doc.text.magnifyingglass")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("财报·排雷")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .foregroundColor(.accentBlue)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color.accentBlue.opacity(0.12), in: Capsule())
+                }
+                .padding(.trailing, 6)
+
                 Button(action: {
                     if isInWatchlist {
                         stockService.removeFromWatchlist(stock.id, for: market)
@@ -876,7 +910,7 @@ struct StockDetailView: View {
         tradingStatus = MarketTradingHours.tradingStatus(market: market)
 
         // If market just closed, stop the timer
-        if !tradingStatus.isActive && market != .crypto {
+        if !tradingStatus.isActive {
             stopAutoRefresh()
             return
         }

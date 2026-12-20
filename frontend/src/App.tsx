@@ -1,6 +1,6 @@
 import { FormEvent, PointerEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { WatchlistPanel } from "./WatchlistPanel";
-import { AccountsPanel } from "./AccountsPanel";
+import { ThesisLibraryPanel } from "./ThesisLibraryPanel";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { RoundtableIcon, RoundtableView } from "./RoundtableView";
 import { roundtableAgents, roundtableWelcome } from "./research";
@@ -62,7 +62,7 @@ const DEFAULT_API_BASE = import.meta.env.VITE_API_BASE_URL?.trim() || (import.me
 type Tab = "home" | "accounts" | "watchlist" | "chat" | "profile";
 type View = WorkspaceView | "login";
 
-export type MarketId = "a_share" | "us_stock" | "hk_stock" | "crypto";
+export type MarketId = "a_share" | "us_stock" | "hk_stock";
 type KLinePeriod = "5m" | "15m" | "30m" | "1h" | "4h" | "1d" | "1w";
 
 export type Market = {
@@ -170,57 +170,44 @@ const markets: Market[] = [
   {
     id: "a_share",
     displayName: "A 股",
-    title: "A 股 Agent",
+    title: "A 股研究",
     subtitle: "沪深北交所",
-    description: "政策、行业、资金与技术形态的综合研判。",
-    scope: ["个股拆解", "行业轮动", "政策解读", "技术形态"],
+    description: "财报体检、行业景气周期与商业模式深度拆解。",
+    scope: ["财报成绩单", "行业景气", "风险排雷", "估值对比"],
     welcome:
-      "你好！我是你的 A 股投资分析助手。\n\n我可以帮你分析个股、行业趋势、技术形态、基本面数据以及政策影响。\n\n有什么想聊的？",
+      "你好！我是你的 A 股公司与财报研究助手。\n\n我可以帮你拆解上市公司财务质量、梳理行业景气周期、排查估值与经营风险。\n\n想研究哪家公司？",
     icon: BarChart3,
     featured: ["600519", "300750", "000858"]
   },
   {
     id: "us_stock",
     displayName: "美 股",
-    title: "美股 Agent",
+    title: "美股研究",
     subtitle: "NYSE · NASDAQ",
-    description: "财报、成长性、利率周期与全球风险偏好的联动分析。",
-    scope: ["财报解读", "宏观因子", "成长股", "估值比较"],
+    description: "SEC 一手财报深读、成长持续性与宏观环境联动研究。",
+    scope: ["SEC 财报深读", "预期差对比", "商业模式", "反方排雷"],
     welcome:
-      "Hi！我是你的美股投资分析助手。\n\n我可以帮你研究美股个股、解读财报、分析宏观经济数据以及美联储政策影响。\n\n想聊哪只股票？",
+      "Hi！我是你的美股财报与基本面研究助手。\n\n我可以帮你深读 SEC 财报披露、对比管理层指引预期差以及梳理宏观环境影响。\n\n想研究哪只美股？",
     icon: CircleDollarSign,
     featured: ["AAPL", "NVDA", "TSLA"]
   },
   {
     id: "hk_stock",
     displayName: "港 股",
-    title: "港股 Agent",
-    subtitle: "香港市场 · HKD 报价",
-    description: "跟踪港股行情，结合公司财报与估值研究。",
-    scope: ["港股研究", "财报解读", "行情跟踪", "估值比较"],
-    welcome: "你好！我是你的港股投资分析助手。可以帮你研究香港上市公司、公司财报与宏观风险。行情来自 Bitget，按接口返回的币种报价。",
+    title: "港股研究",
+    subtitle: "香港交易所 · HKD",
+    description: "港股上市公司财报研读、商业模式比较与估值排雷。",
+    scope: ["港股财报", "估值比较", "行业动态", "风险排雷"],
+    welcome: "你好！我是你的港股公开市场研究助手。\n\n可以帮你研读香港上市公司财报、对比商业模式与估值结构、排查潜在经营风险。\n\n想研究哪家港股公司？",
     icon: Building2,
     featured: ["00700", "01810", "00992"]
-  },
-  {
-    id: "crypto",
-    displayName: "币 圈",
-    title: "Crypto Agent",
-    subtitle: "BTC · ETH · DeFi",
-    description: "现货、合约、链上数据和风险敞口的快速判断。",
-    scope: ["趋势结构", "链上数据", "DeFi", "风险控制"],
-    welcome:
-      "你好！我是你的加密货币分析助手。\n\n我可以分析 BTC/ETH 走势、合约机会、链上数据、DeFi 协议以及加密市场结构。\n\n有什么想分析的？",
-    icon: Bitcoin,
-    featured: ["BTC", "ETH", "SOL"]
   }
 ];
 
 const promptDeck: Record<MarketId, string[]> = {
-  a_share: ["帮我分析一下今天 A 股的主线和风险", "宁德时代现在更适合趋势还是波段？", "给我一个白酒板块的多空框架"],
-  us_stock: ["复盘一下纳指走势和利率预期", "NVDA 当前估值是否透支？", "帮我比较 Apple 和 Microsoft 的防御性"],
-  hk_stock: ["腾讯控股的估值和增长前景如何？", "小米集团最新财报有哪些关键变化？", "港股当前有哪些值得关注的行业？"],
-  crypto: ["BTC 现在的关键支撑和压力在哪里？", "ETH 和 SOL 谁的短线弹性更高？", "帮我做一份合约风险提示"]
+  a_share: ["帮我拆解宁德时代最新财报的盈利含金量与隐患", "从反方排雷视角审视一下当前白酒龙头的风险点", "梳理近期半导体设备行业的景气度变化"],
+  us_stock: ["深读 NVDA 最新季度财报亮点与证伪指标", "帮我给当前高估值科技股泼盆冷水做风险排雷", "比较 Apple 和 Microsoft 的现金流质量与护城河"],
+  hk_stock: ["腾讯控股最新财报的核心业务增速与现金流如何？", "小米集团汽车与手机业务的毛利率有哪些关键变化？", "从反方视角排查港股互联网板块的主要逆风"]
 };
 
 const storage = {
@@ -412,9 +399,9 @@ async function streamMessage(
 }
 
 function useMarketPulse(apiBase: string, isActive: boolean) {
-  const emptyIndices = () => ({ a_share: [], us_stock: [], hk_stock: [], crypto: [] }) as Record<MarketId, IndexQuote[]>;
+  const emptyIndices = () => ({ a_share: [], us_stock: [], hk_stock: [] }) as Record<MarketId, IndexQuote[]>;
   const [indices, setIndices] = useState(emptyIndices);
-  const [loadingByMarket, setLoadingByMarket] = useState<Record<MarketId, boolean>>({ a_share: true, us_stock: true, hk_stock: true, crypto: true });
+  const [loadingByMarket, setLoadingByMarket] = useState<Record<MarketId, boolean>>({ a_share: true, us_stock: true, hk_stock: true });
   const [errors, setErrors] = useState<Partial<Record<MarketId, string>>>({});
   const activeRef = useRef(isActive); activeRef.current = isActive;
   const requests = useRef(new Map<MarketId, AbortController>());
@@ -447,7 +434,7 @@ function useMarketPulse(apiBase: string, isActive: boolean) {
 
   useEffect(() => {
     setIndices(emptyIndices()); setErrors({});
-    setLoadingByMarket({ a_share: true, us_stock: true, hk_stock: true, crypto: true });
+    setLoadingByMarket({ a_share: true, us_stock: true, hk_stock: true });
     void refresh();
     const timer = window.setInterval(() => { if (activeRef.current && !document.hidden) refresh(); }, 30000);
     return () => {
@@ -882,9 +869,9 @@ export function App() {
         <p className="nav-caption">工作空间</p>
         <nav className="nav-list">
           <NavButton active={view === "home" || view === "market" || (view === "stock" && (stockReturnView === "market" || stockReturnView === "home"))} icon={Home} label="总览" onClick={() => setView("home")} />
-          <NavButton active={view === "accounts" || (view === "stock" && stockReturnView === "accounts")} icon={WalletCards} label="实体账户" onClick={() => setView("accounts")} />
-          <NavButton active={view === "watchlist" || (view === "stock" && stockReturnView === "watchlist")} icon={ListPlus} label="自选列表" onClick={() => setView("watchlist")} />
-          <NavButton active={view === "chat" || (view === "stock" && stockReturnView === "chat")} icon={MessageCircle} label="AI 分析" onClick={() => setView("chat")} />
+          <NavButton active={view === "watchlist" || (view === "stock" && stockReturnView === "watchlist")} icon={ListPlus} label="自选与财报" onClick={() => setView("watchlist")} />
+          <NavButton active={view === "accounts" || (view === "stock" && stockReturnView === "accounts")} icon={Layers3} label="研究逻辑卡" onClick={() => setView("accounts")} />
+          <NavButton active={view === "chat" || (view === "stock" && stockReturnView === "chat")} icon={MessageCircle} label="投研圆桌" onClick={() => setView("chat")} />
           <NavButton active={view === "profile" || (view === "stock" && stockReturnView === "profile")} icon={UserCircle} label="设置" onClick={() => setView("profile")} />
         </nav>
 
@@ -907,7 +894,7 @@ export function App() {
       <main className="main">
         <TopBar
           key={`${view}:${activeMarketId}:${activeStock?.id ?? ""}:${activeStock?.provider_symbol ?? ""}:${activeId ?? ""}:${apiBase}`}
-          pageTitle={{home:"总览",accounts:"实体账户",watchlist:"自选列表",chat:"AI 分析",profile:"设置",market:activeMarket.displayName,stock:activeStock?.name ?? "个股详情",login:"登录"}[view]}
+          pageTitle={{home:"总览",accounts:"研究逻辑卡库",watchlist:"自选与财报",chat:"投研圆桌与问答",profile:"设置",market:activeMarket.displayName,stock:activeStock?.name ?? "个股深度研究",login:"登录"}[view]}
           apiBase={apiBase}
           isOnline={isOnline}
           token={token}
@@ -938,7 +925,7 @@ export function App() {
         </div>
 
         {(accountsVisited || view === "accounts") && <div hidden={view !== "accounts"}>
-          <AccountsPanel key={`${apiBase}:${token}`} isActive={view === "accounts"} apiBase={apiBase} token={token} markets={markets} onOpenStock={openStock} onNeedToken={openLogin} />
+          <ThesisLibraryPanel key={`${apiBase}:${token}`} isActive={view === "accounts"} apiBase={apiBase} token={token} markets={markets} onOpenStock={openStock} onNeedToken={openLogin} />
         </div>}
 
         {(watchlistVisited || view === "watchlist") && <div hidden={view !== "watchlist"}>
@@ -1023,9 +1010,9 @@ export function App() {
 
       <nav className="mobile-tabs">
         <NavButton active={view === "home" || view === "market" || (view === "stock" && (stockReturnView === "home" || stockReturnView === "market"))} icon={Home} label="首页" onClick={() => setView("home")} compact />
-        <NavButton active={view === "accounts" || (view === "stock" && stockReturnView === "accounts")} icon={WalletCards} label="账户" onClick={() => setView("accounts")} compact />
         <NavButton active={view === "watchlist" || (view === "stock" && stockReturnView === "watchlist")} icon={ListPlus} label="自选" onClick={() => setView("watchlist")} compact />
-        <NavButton active={view === "chat" || (view === "stock" && stockReturnView === "chat")} icon={MessageCircle} label="对话" onClick={() => setView("chat")} compact />
+        <NavButton active={view === "accounts" || (view === "stock" && stockReturnView === "accounts")} icon={Layers3} label="逻辑卡" onClick={() => setView("accounts")} compact />
+        <NavButton active={view === "chat" || (view === "stock" && stockReturnView === "chat")} icon={MessageCircle} label="圆桌" onClick={() => setView("chat")} compact />
         <NavButton active={view === "profile" || (view === "stock" && stockReturnView === "profile")} icon={UserCircle} label="我的" onClick={() => setView("profile")} compact />
       </nav>
     </div>
@@ -1303,7 +1290,7 @@ function MarketPanel({
 
       <div className="market-board-grid">
         <div className="main-column">
-          <SectionHeader title={market.id === "a_share" ? "大盘走势" : "市场行情"} subtitle={market.id === "a_share" ? "点击指数查看走势与 AI 分析" : "Bitget · 点击标的查看走势与 AI 分析"} />
+          <SectionHeader title={market.id === "a_share" ? "大盘走势" : "核心标的与指数"} subtitle="点击查看财报成绩单、反方排雷与研究逻辑" />
           <div className="index-grid">
             {indicesLoading && !quotes.length ? (
               [0, 1, 2].map((item) => (
@@ -1519,7 +1506,7 @@ function StockDetailPanel({
             )}
           </section>
 
-          <StockDeepResearch key={`${apiBase}:${market.id}:${stock.id}:${stock.provider_symbol || ""}`} stock={display} period={kLinePeriodLabels[selectedPeriod]} candles={detail.kline} loading={detail.loading && !detail.kline.length} analysis={detail.analysis} analysisLoading={detail.analysisLoading} error={detail.analysisError} onReload={detail.reloadAnalysis} onAskAI={onAskAI} onAskRoundtable={onAskRoundtable} />
+          <StockDeepResearch key={`${apiBase}:${market.id}:${stock.id}:${stock.provider_symbol || ""}`} apiBase={apiBase} token={token} market={market.id} stock={display} period={kLinePeriodLabels[selectedPeriod]} candles={detail.kline} loading={detail.loading && !detail.kline.length} analysis={detail.analysis} analysisLoading={detail.analysisLoading} error={detail.analysisError} onReload={detail.reloadAnalysis} onAskAI={onAskAI} onAskRoundtable={onAskRoundtable} onNeedToken={onNeedToken} />
           <StockNews key={`${apiBase}:${market.id}:${stock.id}`} apiBase={apiBase} token={token} stock={display} market={market.id} news={detail.news} loading={detail.newsLoading} error={detail.newsError} onReload={detail.reloadNews} onAskAI={onAskAI} />
         </div>
 

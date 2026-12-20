@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Represents an AI agent participating in the investment roundtable group chat
+/// Represents an AI research persona participating in the WiseInvest Roundtable
 struct GroupChatAgent: Identifiable {
     let id: String
     let name: String
@@ -10,17 +10,17 @@ struct GroupChatAgent: Identifiable {
     let tradingStyle: TradingStyle
 
     enum TradingStyle {
-        case orchestrator   // 主持人：综合协调
-        case value          // 价值派：基本面
-        case trend          // 趋势派：技术面
-        case quant          // 量化派：数据模型
+        case orchestrator   // 主持人：多空汇总与验证指标
+        case value          // 价值派：商业模式与财报含金量
+        case trend          // 景气派：行业周期与预期差
+        case quant          // 排雷派：反方泼冷水与风险挑刺
 
         var description: String {
             switch self {
-            case .orchestrator: return "综合协调 · 主持讨论"
-            case .value:        return "价值投资 · 基本面分析"
-            case .trend:        return "趋势交易 · 技术分析"
-            case .quant:        return "量化模型 · 数据驱动"
+            case .orchestrator: return "综合多空支点 · 提炼关键验证指标"
+            case .value:        return "商业模式护城河 · 财报与现金流质量"
+            case .trend:        return "行业景气周期 · 供需格局与预期差"
+            case .quant:        return "反方泼冷水 · 估值泡沫与财务排雷"
             }
         }
     }
@@ -33,7 +33,7 @@ struct GroupChatAgent: Identifiable {
             name: "主持人",
             icon: "brain.head.profile",
             colorHex: "8B5CF6",
-            role: "圆桌主持",
+            role: "投研主理人",
             tradingStyle: .orchestrator
         ),
         GroupChatAgent(
@@ -41,23 +41,23 @@ struct GroupChatAgent: Identifiable {
             name: "价值派",
             icon: "scalemass",
             colorHex: "10B981",
-            role: "价值投资者",
+            role: "基本面研究员",
             tradingStyle: .value
         ),
         GroupChatAgent(
             id: "trend",
-            name: "趋势派",
+            name: "景气派",
             icon: "chart.line.uptrend.xyaxis",
             colorHex: "3B82F6",
-            role: "趋势交易者",
+            role: "行业周期研究员",
             tradingStyle: .trend
         ),
         GroupChatAgent(
             id: "quant",
-            name: "量化派",
-            icon: "function",
+            name: "排雷派",
+            icon: "exclamationmark.shield",
             colorHex: "F59E0B",
-            role: "量化分析师",
+            role: "反方排雷员",
             tradingStyle: .quant
         ),
     ]

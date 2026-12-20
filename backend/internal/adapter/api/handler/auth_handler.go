@@ -928,6 +928,11 @@ func (h *AuthHandler) DeleteAccount(c *gin.Context) {
 				return err
 			}
 		}
+		if tx.Migrator().HasTable(&model.ResearchThesis{}) {
+			if err := tx.Unscoped().Where("user_id = ?", userID).Delete(&model.ResearchThesis{}).Error; err != nil {
+				return err
+			}
+		}
 		if tx.Migrator().HasTable(&model.PriceAlert{}) {
 			if err := tx.Unscoped().Where("user_id = ?", userID).Delete(&model.PriceAlert{}).Error; err != nil {
 				return err

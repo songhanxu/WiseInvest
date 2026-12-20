@@ -343,7 +343,7 @@ func (s *USStockPriceSkill) Execute(ctx context.Context, input map[string]interf
 	found := make(map[string]bool)
 	for _, q := range quotes {
 		found[q.Code] = true
-		fmt.Fprintf(&out, "**%s (%s)**\n来源：Bitget %s，币种 %s，最新价 %.4f，24h 涨跌 %.2f%%。\n\n", q.Name, q.Code, q.ProviderSymbol, q.Currency, q.Price, q.ChangePercent)
+		fmt.Fprintf(&out, "**%s (%s)**\n参考行情：币种 %s，最新价 %.4f，近 24h 涨跌 %.2f%%。\n\n", q.Name, q.Code, q.Currency, q.Price, q.ChangePercent)
 		fmt.Fprintf(&out, "报价时间（Unix 毫秒）：%s\n", q.Timestamp)
 	}
 	var missing []string
@@ -372,7 +372,7 @@ func NewHKStockPriceSkill() *HKStockPriceSkill {
 }
 func (s *HKStockPriceSkill) Name() string { return "get_hk_stock_price" }
 func (s *HKStockPriceSkill) Description() string {
-	return "查询 Bitget 港股行情（HKD 报价、24h 涨跌）。代码如00700、01810、00992，多只逗号分隔。"
+	return "查询港股参考行情（HKD 报价、涨跌幅）。代码如00700、01810、00992，多只逗号分隔。"
 }
 func (s *HKStockPriceSkill) Parameters() []SkillParam {
 	return []SkillParam{{Name: "symbols", Type: "string", Description: "港股代码，逗号分隔", Required: true}}
@@ -388,10 +388,10 @@ func (s *HKStockPriceSkill) Execute(ctx context.Context, input map[string]interf
 	}
 	var out strings.Builder
 	for _, q := range quotes {
-		fmt.Fprintf(&out, "**%s (%s)**：Bitget %s，%.4f HKD，24h 涨跌 %.2f%%。\n", q.Name, q.Code, q.ProviderSymbol, q.Price, q.ChangePercent)
+		fmt.Fprintf(&out, "**%s (%s)**：参考价 %.4f HKD，涨跌 %.2f%%。\n", q.Name, q.Code, q.Price, q.ChangePercent)
 	}
 	if out.Len() == 0 {
-		return "Bitget 暂无该港股的可用行情。", nil
+		return "暂无该港股的可用参考行情。", nil
 	}
 	return out.String(), nil
 }

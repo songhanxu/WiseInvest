@@ -22,7 +22,7 @@ struct MainTabView: View {
 
             InvestmentView()
                 .tabItem {
-                    Label("投资", systemImage: selectedTab == .investment ? "chart.bar.fill" : "chart.bar")
+                    Label("研究库", systemImage: selectedTab == .investment ? "text.book.closed.fill" : "text.book.closed")
                 }
                 .tag(Tab.investment)
 

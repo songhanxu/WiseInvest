@@ -3,8 +3,8 @@
   <view class="content">
     <view class="header"><view><view class="eyebrow">{{todayLabel}}</view><view class="page-title">研究</view></view><view class="header-actions"><button class="theme-switch" bindtap="toggleTheme" aria-label="切换外观">{{theme === 'dark' ? '浅色' : '深色'}}</button><button class="account-button" bindtap="openAccountMenu" hover-class="is-pressed" aria-label="账户选项">{{guest ? '登录' : '账户'}}</button></view></view>
     <view class="quick-actions">
-      <view class="quick-action" bindtap="openInvest" hover-class="is-pressed" role="button" aria-label="进入我的投资"><view class="quick-action-copy"><view class="quick-action-title">我的投资</view><view class="quick-action-note">自选与账户持仓</view></view><text class="chevron">›</text></view>
-      <view class="quick-action" bindtap="openRoundtable" hover-class="is-pressed" role="button" aria-label="进入慧投圆桌"><view class="quick-action-copy"><view class="quick-action-title">慧投圆桌</view><view class="quick-action-note">一起听听不同观点</view></view><text class="chevron">›</text></view>
+      <view class="quick-action" bindtap="openInvest" hover-class="is-pressed" role="button" aria-label="进入自选与逻辑库"><view class="quick-action-copy"><view class="quick-action-title">自选与逻辑库</view><view class="quick-action-note">财报成绩单 · 研究逻辑卡</view></view><text class="chevron">›</text></view>
+      <view class="quick-action" bindtap="openRoundtable" hover-class="is-pressed" role="button" aria-label="进入慧投圆桌"><view class="quick-action-copy"><view class="quick-action-title">慧投圆桌</view><view class="quick-action-note">多空辩论 · 反方泼冷水</view></view><text class="chevron">›</text></view>
     </view>
     <view class="section-heading"><view class="section-title">市场</view></view>
     <view class="markets"><view wx:for="{{markets}}" wx:key="id" class="market-slot"><market-card market="{{item}}" bindtapcard="onTapMarket"></market-card></view></view>

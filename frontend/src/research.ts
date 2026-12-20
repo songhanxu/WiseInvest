@@ -1,15 +1,17 @@
 export const roundtableAgents = [
-  { id: "orchestrator", name: "主持人", role: "综合观点，梳理分歧", mark: "主" },
-  { id: "value", name: "价值派", role: "公司基本面与估值", mark: "值" },
-  { id: "trend", name: "趋势派", role: "价格趋势与技术结构", mark: "势" },
-  { id: "quant", name: "量化派", role: "数据、概率与风险", mark: "量" }
+  { id: "orchestrator", name: "主持人", aliases: [] as string[], role: "综合多空分歧，提炼验证指标", mark: "主" },
+  { id: "value", name: "价值派", aliases: [] as string[], role: "商业模式、护城河与财报质量", mark: "值" },
+  { id: "trend", name: "景气派", aliases: ["趋势派"], role: "行业周期、竞争格局与预期差", mark: "景" },
+  { id: "quant", name: "排雷派", aliases: ["量化派"], role: "反方泼冷水、估值泡沫与隐患挑刺", mark: "雷" }
 ] as const;
 
-export const roundtableWelcome = "欢迎来到慧投圆桌。主持人、价值派、趋势派和量化派会从不同角度讨论你的问题。选择参与角色，或输入 @ 指定发言人；@所有人 邀请全部角色。";
+export const roundtableWelcome = "欢迎来到慧投圆桌。主持人、价值派、景气派与排雷派（魔鬼代言人）会从多空不同视角交叉审视你的问题。选择参与角色，或输入 @排雷派 单独给心仪公司泼盆冷水；@所有人 邀请全部角色。";
 
 export function roundtableParticipants(text: string, selected: string[] = []) {
   if (/@(?:所有人|all\b)/i.test(text)) return [];
-  const mentioned = roundtableAgents.filter(agent => text.includes(`@${agent.name}`)).map(agent => agent.id);
+  const mentioned = roundtableAgents
+    .filter(agent => text.includes(`@${agent.name}`) || agent.aliases.some(alias => text.includes(`@${alias}`)))
+    .map(agent => agent.id);
   return mentioned.length ? mentioned : selected.filter(id => roundtableAgents.some(agent => agent.id === id));
 }
 

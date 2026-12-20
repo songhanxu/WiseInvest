@@ -120,14 +120,12 @@ func main() {
 	cryptoRegistry.Register(skill.NewCryptoPriceSkill())
 	log.Infof("Crypto skill registry: %d skills registered", cryptoRegistry.Count())
 
-	// Group chat (慧投圆桌): combined registry with all market skills so that
-	// persona agents can query any market during a roundtable discussion.
+	// Group chat (慧投圆桌): combined registry with A-share, US-stock, and HK-stock skills.
 	groupRegistry := skill.NewRegistry()
 	groupRegistry.Register(skill.NewWebSearchSkill(searcher, ""))
 	groupRegistry.Register(skill.NewASharePriceSkill())
 	groupRegistry.Register(skill.NewUSStockPriceSkill())
 	groupRegistry.Register(skill.NewHKStockPriceSkill())
-	groupRegistry.Register(skill.NewCryptoPriceSkill())
 	groupRegistry.Register(skill.NewAShareSectorSkill())
 	groupRegistry.Register(skill.NewAShareStockDetailSkill())
 	groupRegistry.Register(skill.NewLookupAShareCodeSkill())
@@ -183,18 +181,13 @@ func main() {
 	quoteCache := cache.NewQuoteCache(redisClient, log)
 	stockHandler := handler.NewStockHandler(watchlistRepo, log, quoteCache, searcher, llmClient, cfg.FilingInsight)
 	stockHandler.SetFundamentalsStore(db)
-	accountHandler := handler.NewAccountHandler(cfg.Bitget)
-	if err := accountHandler.ConfigureSnapshotPersistence(context.Background(), db); err != nil {
-		log.Fatalf("Bitget holdings snapshot initialization failed: %v", err)
-	}
-	accountHandler.AddExchange(cfg.BinanceAccount)
-	accountHandler.AddExchange(cfg.GateAccount)
+	thesisHandler := handler.NewResearchThesisHandler(db, stockHandler, llmClient, searcher, log)
 	mailClient := infraemail.New(infraemail.Config{Host: cfg.Notification.SMTPHost, Port: cfg.Notification.SMTPPort, Username: cfg.Notification.SMTPUsername, Password: cfg.Notification.SMTPPassword, From: cfg.Notification.SMTPFrom, TLSMode: cfg.Notification.SMTPTLSMode})
 	alertService := &service.PriceAlertService{Store: repository.NewPriceAlertRepository(db), Quotes: func(ctx context.Context, user uint, source string) ([]service.AlertQuote, error) {
 		if source == "watchlist" {
 			return stockHandler.WatchlistPriceAlertQuotes(ctx, user)
 		}
-		return accountHandler.PriceAlertQuotes(ctx, user, source)
+		return nil, nil
 	}, Mailer: mailClient}
 	alertHandler := &handler.PriceAlertHandler{Service: alertService}
 	stopAlerts := alertService.Start()
@@ -208,7 +201,7 @@ func main() {
 	defer sched.Stop()
 
 	// Initialize HTTP server
-	router := api.NewRouter(conversationService, authHandler, deviceHandler, stockHandler, accountHandler, alertHandler, jwtSvc, log, cfg.CORS.AllowedOrigins)
+	router := api.NewRouter(conversationService, authHandler, deviceHandler, stockHandler, thesisHandler, alertHandler, jwtSvc, log, cfg.CORS.AllowedOrigins)
 
 	server := &http.Server{
 		Addr:         fmt.Sprintf(":%s", cfg.Server.Port),

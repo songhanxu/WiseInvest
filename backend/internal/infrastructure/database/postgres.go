@@ -63,6 +63,7 @@ func AutoMigrate(db *gorm.DB) error {
 			&model.AgentSession{},
 			&model.DeviceToken{},
 			&model.WatchlistItem{},
+			&model.ResearchThesis{},
 			&model.PriceAlert{},
 			&model.PriceAlertSettings{},
 			&model.SECSnapshot{},

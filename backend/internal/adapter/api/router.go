@@ -17,14 +17,13 @@ func NewRouter(
 	authHandler *handler.AuthHandler,
 	deviceHandler *handler.DeviceHandler,
 	stockHandler *handler.StockHandler,
-	accountHandler *handler.AccountHandler,
+	thesisHandler *handler.ResearchThesisHandler,
 	alertHandler *handler.PriceAlertHandler,
 	jwtSvc *auth.JWTService,
 	logger *logger.Logger,
 	allowedOrigins []string,
 ) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
-	stockHandler.SetAccountHandler(accountHandler)
 	stockHandler.WSHub().SetAllowedOrigins(allowedOrigins)
 
 	router := gin.New()
@@ -70,7 +69,6 @@ func NewRouter(
 		// ── Agents (public) ───────────────────────────────────────────────
 		conversationHandler := handler.NewConversationHandler(conversationService, logger)
 		v1.GET("/agents", conversationHandler.GetAvailableAgents)
-		v1.GET("/automation/bitget/holdings", accountHandler.GetAutomationBitgetHoldings)
 
 		// ── Stock Market Data (public — no auth needed) ─────────────────
 		stocks := v1.Group("/stocks")
@@ -128,13 +126,11 @@ func NewRouter(
 				messages.POST("/group-chat/stream", groupChatHandler.SendGroupChatStream)
 			}
 
-			// ── Watchlist CRUD (requires auth, bound to UserID) ──────────
+			// ── Watchlist, Research Theses & Price Alerts (requires auth, bound to UserID) ──
 			protected.GET("/price-alerts", alertHandler.List)
 			protected.PUT("/price-alerts/settings", alertHandler.Settings)
 			protected.PUT("/price-alerts", alertHandler.Save)
 			protected.DELETE("/price-alerts", alertHandler.Remove)
-			protected.GET("/accounts", accountHandler.GetAccounts)
-			protected.GET("/accounts/:accountID/holdings", accountHandler.GetHoldings)
 			watchlist := protected.Group("/stocks")
 			{
 				watchlist.GET("/watchlist", stockHandler.GetWatchlist)
@@ -143,6 +139,15 @@ func NewRouter(
 				watchlist.DELETE("/watchlist", stockHandler.RemoveFromWatchlist)
 				watchlist.GET("/watchlist/filing-insights", stockHandler.GetFilingInsights)
 				watchlist.POST("/watchlist/filing-insights/refresh", middleware.RateLimit(10, time.Minute), stockHandler.RefreshFilingInsights)
+
+				if thesisHandler != nil {
+					watchlist.GET("/theses", thesisHandler.List)
+					watchlist.PUT("/theses", thesisHandler.Upsert)
+					watchlist.DELETE("/theses", thesisHandler.Remove)
+					watchlist.POST("/theses/check", middleware.RateLimit(15, time.Minute), thesisHandler.VerifyThesis)
+					watchlist.POST("/risk-check", middleware.RateLimit(15, time.Minute), thesisHandler.ColdWaterRiskCheck)
+					watchlist.POST("/financial-checkup", middleware.RateLimit(15, time.Minute), thesisHandler.FinancialCheckup)
+				}
 			}
 		}
 	}

@@ -9,8 +9,8 @@ test('quote times retain the exchange clock across daylight saving time', () => 
   assert.equal(quoteTimeLabel({ quote_time: 'bad' }), '');
   assert.equal(quoteTimeLabel({}), '');
   assert.equal(quoteCurrency({ market: 'hk_stock' }), 'HKD');
-  assert.equal(quoteCurrency({ market: 'us_stock', currency: 'USDT' }), 'USDT');
-  assert.equal(quoteSourceLabel({ source: 'bitget', product_type: 'stock_token' }), 'Bitget · 24h');
+  assert.equal(quoteCurrency({ market: 'us_stock', currency: 'USD' }), 'USD');
+  assert.equal(quoteSourceLabel({ source: 'bitget', product_type: 'stock_token' }), '参考行情 · 24h');
 });
 
 test('a failed quote keeps only eligible cached prices without resurrecting removed symbols', () => {
@@ -30,9 +30,9 @@ test('a failed quote keeps only eligible cached prices without resurrecting remo
 
 test('freshness labels distinguish real-time, the actual close date and stale cached quotes', () => {
   const now = 1792565189000;
-  assert.equal(quoteStatusLabel({ source:'bitget', quote_time:String(now) }, now), 'Bitget · 实时 14:46');
-  assert.equal(quoteStatusLabel({ source:'tencent', market:'us_stock', quote_time:'2026-10-20T16:00:01-04:00', quote_session:'close' }, now), '腾讯 · 10/20 收盘');
+  assert.equal(quoteStatusLabel({ source:'bitget', quote_time:String(now) }, now), '参考行情 · 实时 14:46');
+  assert.equal(quoteStatusLabel({ source:'tencent', market:'us_stock', quote_time:'2026-10-20T16:00:01-04:00', quote_session:'close' }, now), '公开行情 · 10/20 收盘');
   assert.ok(!quoteStatusLabel({ source:'bitget', quote_time:String(now-600000) }, now).includes('实时'));
   assert.ok(quoteStatusLabel({ source:'bitget', quote_time:String(now), quote_stale:true }, now).includes('缓存'));
-  assert.equal(quoteStatusLabel({ source:'tencent' }, now), '腾讯 · 报价时间未提供');
+  assert.equal(quoteStatusLabel({ source:'tencent' }, now), '公开行情 · 报价时间未提供');
 });

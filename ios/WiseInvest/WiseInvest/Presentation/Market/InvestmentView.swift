@@ -1,7 +1,7 @@
 import SwiftUI
 
 private enum InvestmentMarket: String, CaseIterable, Identifiable {
-    case all, aShare = "a_share", usStock = "us_stock", hkStock = "hk_stock", crypto
+    case all, aShare = "a_share", usStock = "us_stock", hkStock = "hk_stock"
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -9,7 +9,6 @@ private enum InvestmentMarket: String, CaseIterable, Identifiable {
         case .aShare: return "A 股"
         case .usStock: return "美股"
         case .hkStock: return "港股"
-        case .crypto: return "加密"
         }
     }
 }
@@ -19,21 +18,26 @@ struct InvestmentView: View {
     @State private var tab = 0
     @State private var marketFilter = "all"
     @State private var stocks: [InvestmentStock] = []
+    @State private var theses: [InvestmentThesis] = []
     @State private var query = ""
     @State private var results: [InvestmentStock] = []
-    @State private var accounts: [InvestmentAccount] = []
-    @State private var snapshot: InvestmentSnapshot?
     @State private var alertState: InvestmentAlertResponse?
     @State private var email = ""
-    @State private var holdingTargets: [String: String] = [:]
-    @State private var alertedHoldings: Set<String> = []
+    @State private var emailStatus: String?
     @State private var loading = false
     @State private var error: String?
-    @State private var accountSyncError: String?
     private let service = InvestmentDataService.shared
 
     private var filteredStocks: [InvestmentStock] {
         marketFilter == "all" ? stocks : stocks.filter { $0.market == marketFilter }
+    }
+
+    private var filteredTheses: [InvestmentThesis] {
+        marketFilter == "all" ? theses : theses.filter { $0.market == marketFilter }
+    }
+
+    private var thesisByKey: [String: InvestmentThesis] {
+        Dictionary(uniqueKeysWithValues: theses.map { ("\($0.market):\($0.stockCode.lowercased())", $0) })
     }
 
     var body: some View {
@@ -41,22 +45,22 @@ struct InvestmentView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("投资工作台").font(.caption).foregroundStyle(.secondary)
-                        Text("我的投资").font(.system(size: 31, weight: .semibold))
-                        Text("关注的公司、最新财报与账户持仓").font(.subheadline).foregroundStyle(.secondary)
+                        Text("公司研究工作台").font(.caption).foregroundStyle(.secondary)
+                        Text("自选与逻辑库").font(.system(size: 31, weight: .semibold))
+                        Text("一手财报成绩单、反方泼冷水排雷与你的研究逻辑卡").font(.subheadline).foregroundStyle(.secondary)
                     }
                     .padding(.top, 14)
 
                     Picker("内容", selection: $tab) {
-                        Text("自选研究").tag(0)
-                        Text("账户持仓").tag(1)
+                        Text("自选公司").tag(0)
+                        Text("研究逻辑卡").tag(1)
                     }
                     .pickerStyle(.segmented)
 
                     if authState.isAuthenticated {
-                        if tab == 0 { watchlistContent } else { accountsContent }
+                        if tab == 0 { watchlistContent } else { thesesContent }
                     } else {
-                        SignInGate(feature: tab == 0 ? "自选研究" : "账户持仓")
+                        SignInGate(feature: tab == 0 ? "自选研究库" : "研究逻辑卡")
                     }
                 }
                 .padding(.horizontal, 18)
@@ -64,6 +68,9 @@ struct InvestmentView: View {
             }
             .background(Color.primaryBackground)
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(for: InvestmentStock.self) { stock in
+                InvestmentResearchView(stock: stock)
+            }
             .refreshable { await load() }
             .task(id: tab) { await load() }
             .task(id: query) { await search() }
@@ -77,7 +84,7 @@ struct InvestmentView: View {
             }
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("搜索名称或代码，添加自选", text: $query)
+                TextField("搜索 A 股 / 港股 / 美股名称或代码", text: $query)
                     .textInputAutocapitalization(.characters)
                     .autocorrectionDisabled()
             }
@@ -91,11 +98,11 @@ struct InvestmentView: View {
                         HStack {
                             VStack(alignment: .leading) {
                                 Text(stock.name).font(.subheadline.weight(.medium))
-                                Text("\(stock.symbol) · \(stock.market)").font(.caption).foregroundStyle(.secondary)
+                                Text("\(stock.symbol) · \(stock.marketLabel)").font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Button("添加") { Task { await add(stock) } }
-                                .font(.subheadline)
+                            Button("加入自选") { Task { await add(stock) } }
+                                .font(.subheadline.weight(.medium))
                         }
                         .padding(.vertical, 6)
                     }
@@ -103,48 +110,187 @@ struct InvestmentView: View {
                 .investmentCard()
             }
 
-            Text("我的自选")
-                .font(.headline)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    filterButton("全部", id: "all")
-                    ForEach(InvestmentMarket.allCases.filter { $0 != .all }) { market in filterButton(market.title, id: market.id) }
-                }
+            HStack {
+                Text("关注列表").font(.headline)
+                Spacer()
+                Text("点击公司进入财报成绩单、泼冷水与逻辑卡").font(.caption).foregroundStyle(.secondary)
             }
 
-            if loading && stocks.isEmpty { ProgressView("正在更新数据…").frame(maxWidth: .infinity).padding(30) }
-            else if filteredStocks.isEmpty { Text("暂无自选标的，搜索后添加。").foregroundStyle(.secondary).frame(maxWidth: .infinity).investmentCard() }
+            marketFilterBar
+
+            if loading && stocks.isEmpty {
+                ProgressView("正在更新数据…").frame(maxWidth: .infinity).padding(30)
+            } else if filteredStocks.isEmpty {
+                Text("暂无自选公司，可在上方搜索 A 股、美股或港股添加。")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .investmentCard()
+            }
 
             ForEach(filteredStocks) { stock in
+                let attachedThesis = thesisByKey["\(stock.market):\(stock.id.lowercased())"]
                 NavigationLink(value: stock) {
-                    HStack(alignment: .top) {
-                        VStack(alignment: .leading, spacing: 7) {
-                            Text(stock.name).font(.headline).foregroundStyle(.primary)
-                            Text("\(stock.symbol) · \(stock.market)").font(.caption).foregroundStyle(.secondary)
-                            HStack(spacing: 8) {
-                                Text(stock.currentPrice.map { String(format: "%.2f", $0) } ?? "—")
-                                    .font(.title3.weight(.semibold)).foregroundStyle(.primary)
-                                Text(stock.currency ?? "").font(.caption).foregroundStyle(.secondary)
-                                if let change = stock.changePercent {
-                                    Text(String(format: "%+.2f%%", change)).font(.caption)
-                                        .foregroundStyle(change >= 0 ? .red : .green)
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 6) {
+                                    Text(stock.name).font(.headline).foregroundStyle(.primary)
+                                    if let attachedThesis {
+                                        thesisBadge(attachedThesis)
+                                    }
+                                }
+                                Text("\(stock.symbol) · \(stock.marketLabel)").font(.caption).foregroundStyle(.secondary)
+                                HStack(spacing: 8) {
+                                    Text(stock.currentPrice.map { String(format: "%.2f", $0) } ?? "—")
+                                        .font(.title3.weight(.semibold)).foregroundStyle(.primary)
+                                    Text(stock.currency ?? "").font(.caption).foregroundStyle(.secondary)
+                                    if let change = stock.changePercent {
+                                        Text(String(format: "%+.2f%%", change)).font(.caption)
+                                            .foregroundStyle(change >= 0 ? .red : .green)
+                                    }
                                 }
                             }
+                            Spacer()
+                            Button { Task { await remove(stock) } } label: {
+                                Image(systemName: "trash").font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
                         }
-                        Spacer()
-                        Button { Task { await remove(stock) } } label: {
-                            Image(systemName: "trash").font(.subheadline).foregroundStyle(.secondary)
+                        if let attachedThesis {
+                            Text("关注逻辑：\(attachedThesis.bullThesis)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
                         }
-                        .buttonStyle(.plain)
+                    }
+                    .investmentCard()
+                }
+                .buttonStyle(.plain)
+            }
+
+            emailNotificationCard
+        }
+    }
+
+    private var thesesContent: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if let error {
+                issueNotice("请求暂未完成", details: error)
+            }
+
+            marketFilterBar
+
+            if loading && theses.isEmpty {
+                ProgressView("正在读取研究逻辑卡…").frame(maxWidth: .infinity).padding(30)
+            } else if filteredTheses.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("还没有记录研究逻辑卡").font(.headline)
+                    Text("在自选公司或个股详情页进入「深度体检」，写下你看好一家公司的核心理由与证伪红线。后续出新财报或公告时，可由 AI 一键核对当初逻辑是否动摇。")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineSpacing(3)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .investmentCard()
+            }
+
+            ForEach(filteredTheses) { item in
+                NavigationLink(value: item.asStock) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(item.stockName).font(.headline).foregroundStyle(.primary)
+                                Text("\(item.symbol) · \(item.asStock.marketLabel)" + (item.baselinePrice > 0 ? String(format: " · 记录基准价 %.2f", item.baselinePrice) : ""))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            thesisBadge(item)
+                        }
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("关注理由：\(item.bullThesis)")
+                                .font(.subheadline)
+                                .foregroundStyle(Color.textPrimary)
+                                .lineLimit(3)
+                            if !item.invalidation.isEmpty {
+                                Text("证伪红线：\(item.invalidation)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                        }
+
+                        HStack {
+                            Text("点击核对最新逻辑 / 查看财报体检")
+                                .font(.caption)
+                                .foregroundStyle(Color.accentBlue)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     .investmentCard()
                 }
                 .buttonStyle(.plain)
             }
         }
-        .navigationDestination(for: InvestmentStock.self) { stock in
-            InvestmentResearchView(stock: stock)
+    }
+
+    private var marketFilterBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                filterButton("全部", id: "all")
+                ForEach(InvestmentMarket.allCases.filter { $0 != .all }) { market in
+                    filterButton(market.title, id: market.id)
+                }
+            }
         }
+    }
+
+    private var emailNotificationCard: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text("目标价提醒邮箱").font(.headline)
+            Text("在公司深度研究页设定目标价后，触达时将发送邮件提醒。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            HStack {
+                TextField("接收提醒的邮箱", text: $email)
+                    .textContentType(.emailAddress)
+                    .keyboardType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    .padding(10)
+                    .background(Color.primaryBackground, in: RoundedRectangle(cornerRadius: 8))
+                Button("保存") { Task { await saveEmail() } }
+                    .font(.subheadline.weight(.medium))
+            }
+            if let emailStatus {
+                Text(emailStatus).font(.caption).foregroundStyle(Color.accentBlue)
+            } else if alertState?.mailerConfigured == false {
+                Text("服务端邮件尚未配置，提醒暂不会发送。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .investmentCard()
+    }
+
+    private func thesisBadge(_ item: InvestmentThesis) -> some View {
+        let color: Color = {
+            switch item.checkStatus {
+            case "intact": return .green
+            case "watch": return .orange
+            case "challenged": return .red
+            default: return .secondary
+            }
+        }()
+        return Text(item.statusLabel)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(color)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(color.opacity(0.14), in: Capsule())
     }
 
     private func filterButton(_ title: String, id: String) -> some View {
@@ -153,89 +299,6 @@ struct InvestmentView: View {
             .foregroundStyle(marketFilter == id ? Color.white : Color.textPrimary)
             .padding(.horizontal, 14).padding(.vertical, 8)
             .background(marketFilter == id ? Color.accentBlue : Color.secondaryBackground, in: Capsule())
-    }
-
-    private var accountsContent: some View {
-        VStack(alignment: .leading, spacing: 15) {
-            if let details = accountNoticeDetails {
-                issueNotice(accountSyncError == nil ? "部分持仓数据尚未更新" : "账户同步暂不可用", details: details)
-            }
-            if let error {
-                issueNotice("请求暂未完成", details: error)
-            }
-            if loading && accounts.isEmpty && snapshot == nil {
-                ProgressView("正在读取账户…")
-                    .frame(maxWidth: .infinity)
-                    .padding(20)
-            }
-            if let snapshot {
-                ForEach(snapshot.accountEquities ?? []) { equity in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("\(equity.accountID) · 账户资产").font(.caption).foregroundStyle(.secondary)
-                        Text("\(equity.amount) \(equity.currency)").font(.title3.weight(.semibold))
-                    }.frame(maxWidth: .infinity, alignment: .leading).investmentCard()
-                }
-            }
-            ForEach(accounts) { account in
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(account.name).font(.headline)
-                    Text(account.status == "ready" ? "已配置 · 只读" : account.message ?? account.status)
-                        .font(.caption).foregroundStyle(.secondary)
-                }.frame(maxWidth: .infinity, alignment: .leading).investmentCard()
-            }
-            if let snapshot, snapshot.holdings.isEmpty {
-                Text("暂无可展示的持仓").foregroundStyle(.secondary).frame(maxWidth: .infinity).investmentCard()
-            }
-            ForEach(snapshot?.holdings ?? []) { holding in
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(holding.name ?? holding.symbol ?? "持仓").font(.headline)
-                    Text("\(holding.accountName ?? "账户") · \(holding.quantity) \(holding.quantityUnit ?? "")")
-                        .font(.caption).foregroundStyle(.secondary)
-                    HStack {
-                        Text("\(holding.marketValue ?? "—") \(holding.currency ?? "")").font(.subheadline.weight(.medium))
-                        Spacer()
-                        Text("盈亏 \(holding.unrealizedPnL ?? "—")").font(.caption).foregroundStyle(.secondary)
-                    }
-                    HStack {
-                        TextField("目标价格", text: Binding(
-                            get: { holdingTargets[holding.holdingID] ?? "" },
-                            set: { holdingTargets[holding.holdingID] = $0 }
-                        ))
-                        .keyboardType(.decimalPad)
-                        .padding(9)
-                        .background(Color.primaryBackground, in: RoundedRectangle(cornerRadius: 8))
-                        Button("保存提醒") { Task { await saveHoldingAlert(holding) } }
-                        if alertedHoldings.contains(holding.holdingID) {
-                            Button("删除") { Task { await removeHoldingAlert(holding) } }
-                        }
-                    }.font(.caption)
-                }.investmentCard()
-            }
-            VStack(alignment: .leading, spacing: 9) {
-                Text("价格提醒邮箱").font(.headline)
-                TextField("接收提醒的邮箱", text: $email).textContentType(.emailAddress)
-                    .keyboardType(.emailAddress).textInputAutocapitalization(.never)
-                    .padding(10).background(Color.primaryBackground, in: RoundedRectangle(cornerRadius: 8))
-                Button("保存邮箱") { Task { await saveEmail() } }.font(.subheadline)
-                if alertState?.mailerConfigured == false {
-                    Text("邮件服务尚未配置，提醒暂不会发送。")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }.frame(maxWidth: .infinity, alignment: .leading).investmentCard()
-        }
-    }
-
-    private var accountNoticeDetails: String? {
-        var messages: [String] = []
-        if let accountSyncError { messages.append(accountSyncError) }
-        if accountSyncError != nil && snapshot != nil {
-            messages.append("当前展示的是上次取得的持仓，向下拉动可重试同步。")
-        }
-        if snapshot?.stale == true { messages.append("当前展示的是上次取得的持仓，向下拉动可重试同步。") }
-        messages.append(contentsOf: snapshot?.warnings ?? [])
-        var seen: Set<String> = []
-        let unique = messages.filter { seen.insert($0).inserted }
-        return unique.isEmpty ? nil : unique.joined(separator: "\n\n")
     }
 
     private func issueNotice(_ title: String, details: String) -> some View {
@@ -258,41 +321,19 @@ struct InvestmentView: View {
 
     @MainActor private func load() async {
         guard authState.isAuthenticated else { return }
-        let requestedTab = tab
         loading = true
-        defer { if tab == requestedTab { loading = false } }
+        defer { loading = false }
         error = nil
-        if requestedTab == 0 {
-            do {
-                let loaded = try await service.watchlist()
-                guard !Task.isCancelled && tab == requestedTab else { return }
-                stocks = loaded
-            } catch {
-                if !Task.isCancelled && tab == requestedTab { self.error = error.localizedDescription }
-            }
-            return
-        }
-        accountSyncError = nil
-        guard AuthState.shared.isAuthenticated else { return }
-        var syncErrors: [String] = []
-        do { accounts = try await service.accounts() }
-        catch { if !Task.isCancelled { syncErrors.append(error.localizedDescription) } }
-        guard !Task.isCancelled && tab == requestedTab else { return }
-        guard AuthState.shared.isAuthenticated else { accountSyncError = syncErrors.first; return }
-        do { snapshot = try await service.holdings() }
-        catch { if !Task.isCancelled { syncErrors.append(error.localizedDescription) } }
-        guard !Task.isCancelled && tab == requestedTab else { return }
-        accountSyncError = syncErrors.isEmpty ? nil : syncErrors.joined(separator: "\n\n")
-        guard AuthState.shared.isAuthenticated else { return }
-        do {
-            let loaded = try await service.alerts()
-            guard !Task.isCancelled && tab == requestedTab else { return }
-            alertState = loaded
-            email = alertState?.email ?? ""
-            alertedHoldings = Set(alertState?.alerts.map(\.holdingID) ?? [])
-            holdingTargets = Dictionary(uniqueKeysWithValues: alertState?.alerts.map { ($0.holdingID, String($0.targetPrice)) } ?? [])
-        } catch {
-            if !Task.isCancelled && tab == requestedTab { self.error = error.localizedDescription }
+        async let watchlistTask = try? service.watchlist()
+        async let thesesTask = try? service.theses()
+        async let alertsTask = try? service.alerts()
+        let (loadedStocks, loadedTheses, loadedAlerts) = await (watchlistTask, thesesTask, alertsTask)
+        guard !Task.isCancelled else { return }
+        if let loadedStocks { stocks = loadedStocks }
+        if let loadedTheses { theses = loadedTheses }
+        if let loadedAlerts {
+            alertState = loadedAlerts
+            if email.isEmpty { email = loadedAlerts.email }
         }
     }
 
@@ -309,29 +350,21 @@ struct InvestmentView: View {
         do { try await service.add(stock); query = ""; results = []; stocks = try await service.watchlist() }
         catch { self.error = error.localizedDescription }
     }
+
     @MainActor private func remove(_ stock: InvestmentStock) async {
         do { try await service.remove(stock); stocks = try await service.watchlist() }
         catch { self.error = error.localizedDescription }
     }
+
     @MainActor private func saveEmail() async {
-        do { try await service.saveEmail(email.trimmingCharacters(in: .whitespacesAndNewlines)); alertState = try await service.alerts() }
-        catch { self.error = error.localizedDescription }
-    }
-    @MainActor private func saveHoldingAlert(_ holding: InvestmentHolding) async {
-        guard let price = Double(holdingTargets[holding.holdingID] ?? ""), price.isFinite, price > 0 else {
-            error = "请输入有效的目标价格"; return
+        emailStatus = nil
+        do {
+            try await service.saveEmail(email.trimmingCharacters(in: .whitespacesAndNewlines))
+            alertState = try await service.alerts()
+            emailStatus = "提醒邮箱已保存"
+        } catch {
+            self.error = error.localizedDescription
         }
-        do {
-            try await service.saveAlert(holdingID: holding.holdingID, targetPrice: price, accountID: holding.accountID)
-            alertedHoldings.insert(holding.holdingID); error = nil
-        } catch { self.error = error.localizedDescription }
-    }
-    @MainActor private func removeHoldingAlert(_ holding: InvestmentHolding) async {
-        do {
-            try await service.removeAlert(holdingID: holding.holdingID)
-            alertedHoldings.remove(holding.holdingID); holdingTargets[holding.holdingID] = ""
-            error = nil
-        } catch { self.error = error.localizedDescription }
     }
 }
 
@@ -342,6 +375,7 @@ private struct InvestmentCardModifier: ViewModifier {
             .background(Color.secondaryBackground, in: RoundedRectangle(cornerRadius: 12))
     }
 }
+
 private extension View {
     func investmentCard() -> some View { modifier(InvestmentCardModifier()) }
 }

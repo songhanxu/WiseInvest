@@ -227,7 +227,7 @@ export function WatchlistPanel({ apiBase, token, markets, isActive = true, onOpe
       insightStatus={Object.fromEntries(Object.entries(insights).map(([code, insight]) => [code, insight.status]))}
       loading={initialLoading}
       emptyMessage={token ? "暂无自选，在上方搜索并添加标的。" : "登录后展示你的自选列表。"}
-      renderTarget={stock => <TargetPriceCell stock={{ ...stock, stale: stock.quote_stale, holding_id: `watchlist:${stockKey(stock)}`, account_id: "watchlist", currency: stock.currency || ({ a_share: "CNY", us_stock: "USD", hk_stock: "HKD", crypto: "USDT" } as Record<string, string>)[stock.market] }} alerts={priceAlerts} />}
+      renderTarget={stock => <TargetPriceCell stock={{ ...stock, stale: stock.quote_stale, holding_id: `watchlist:${stockKey(stock)}`, account_id: "watchlist", currency: stock.currency || ({ a_share: "CNY", us_stock: "USD", hk_stock: "HKD" } as Record<string, string>)[stock.market] }} alerts={priceAlerts} />}
       renderAction={stock => <button className="watchlist-remove" aria-label={`移除 ${stock.name}`} disabled={busy.includes(stockKey(stock))} onClick={() => void changeMembership(stock, true)}>{busy.includes(stockKey(stock)) ? <Loader2 size={15} className="spin" /> : <Trash2 size={15} />}</button>}
     />
     {filingView && (() => {
@@ -238,6 +238,6 @@ export function WatchlistPanel({ apiBase, token, markets, isActive = true, onOpe
       return filingView.type === "report" ? <ReportDetailDialog stock={stock} fundamentals={data} onClose={() => setFilingView(null)} />
         : <FilingInsightDialog stock={stock} report={report} insight={insights[filingView.code]} busy={insightBusy === filingView.code} onRetry={() => void refreshInsight(filingView.code, true, report.accession)} onClose={() => setFilingView(null)} />;
     })()}
-    <p className="watchlist-data-note">行情优先使用 Bitget，美港股使用腾讯兜底，加密货币使用 Binance 兜底；每条价格显示实际来源和报价时间。美股 EPS、TTM 估算及财务摘要以 SEC 为主；Yahoo Finance 补充估值及其他市场。Yahoo PE 缺失时，使用腾讯美元美股现货报价与 SEC TTM EPS 计算，Bitget 股票代币报价不参与 PE。当前最新财报优先显示 SEC 已提交的业绩公告（8-K Item 2.02），完整 10-Q/10-K 提交后再更新标准化摘要；EPS 与 PE 仍按各自标注的披露期间计算。点击财报查看摘要和原文，AI 图标查看依据最新材料及财报后行情生成的研究判断。其他市场缺少已核验的最新财报时显示「—」。公司指引单独列示。</p>
+    <p className="watchlist-data-note">数据说明：美股 EPS、TTM 估算及标准化财务摘要以 SEC 官方披露为主，公开行情源补充估值及其他市场参考报价。当前最新财报优先显示 SEC 已提交的业绩公告（8-K Item 2.02），完整 10-Q/10-K 提交后再更新标准化摘要；点击财报可查看摘要和 SEC 原文，点击 AI 图标生成最新财报成绩单。进入任意个股详情页可进一步生成 A 股/港股/美股财报成绩单、反方泼冷水排雷与研究逻辑卡。所有内容仅供个人公开资料研读参考，不构成投资建议。</p>
   </section>;
 }

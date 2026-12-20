@@ -173,24 +173,27 @@ test('financial paragraphs keep bounded spacing and indent only prose', () => {
   assert.match(html, /<p style="font-weight:600[^>]+>估值/);
 });
 
-test('investment page loads all-market watchlist and keeps account failures independent', async () => {
+test('investment page loads three-market watchlist and research thesis cards without exchange accounts', async () => {
   const calls = [];
   const api = { request: async ({ url }) => {
     calls.push(url);
-    if (url.endsWith('/watchlist/all')) return [{ id: 'AAPL', symbol: 'AAPL', market: 'us_stock', name: 'Apple' }];
-    if (url.endsWith('/accounts')) throw new Error('账户暂不可用');
-    if (url.endsWith('/all/holdings')) return { holdings: [], account_equities: [], warnings: [], stale: false };
+    if (url.endsWith('/watchlist/all')) return [
+      { id: 'AAPL', symbol: 'AAPL', market: 'us_stock', name: 'Apple' },
+      { id: 'BTC', symbol: 'BTC', market: 'crypto', name: 'LegacyCrypto' },
+    ];
+    if (url.endsWith('/stocks/theses')) return [
+      { id: 1, market: 'us_stock', stock_code: 'AAPL', symbol: 'AAPL', stock_name: 'Apple', bull_thesis: '服务业务高粘性', invalidation: '活跃设备数停滞', baseline_price: 210, check_status: 'intact' },
+    ];
     if (url.endsWith('/price-alerts')) return { alerts: [], email: '', mailer_configured: false };
     throw new Error(`Unexpected ${url}`);
   } };
   const { page } = fixture('pages/invest/invest.js', { api });
   await page.refresh();
+  assert.equal(page.data.visibleStocks.length, 1);
   assert.equal(page.data.visibleStocks[0].id, 'AAPL');
-  assert.equal(page.data.syncIssues[0], '账户暂不可用');
-  assert.equal(page.data.showSyncDetails, false);
-  page.toggleSyncDetails();
-  assert.equal(page.data.showSyncDetails, true);
-  assert.deepEqual([...calls].sort(), ['/api/v1/stocks/watchlist/all', '/api/v1/accounts', '/api/v1/accounts/all/holdings', '/api/v1/price-alerts'].sort());
+  assert.equal(page.data.visibleStocks[0].thesisStatusLabel, '逻辑维持');
+  assert.equal(page.data.visibleTheses.length, 1);
+  assert.deepEqual([...calls].sort(), ['/api/v1/stocks/watchlist/all', '/api/v1/stocks/theses', '/api/v1/price-alerts'].sort());
 });
 
 test('roundtable does not persist a welcome-only session and preserves speaker events', async () => {
@@ -244,13 +247,15 @@ test('market overview loads indices and scoped watchlist', async () => {
   assert.equal(page.data.stocks[0].id, 'sh600519');
 });
 
-test('company research loads quote, K-line, news and financial data independently', async () => {
-  const api = { request: async ({ url }) => {
+test('company research loads quote, K-line, news, thesis and financial data independently', async () => {
+  const api = { request: async ({ url, method }) => {
     if (url.includes('/fundamentals')) return { eps: 2, financial_reports: [] };
     if (url.includes('/price-alerts')) return { alerts: [] };
     if (url.includes('/quote')) return { current_price: 123 };
     if (url.includes('/news')) return [{ id: 'n1', title: '公司新闻' }];
     if (url.includes('/watchlist/all')) return [];
+    if (url.includes('/stocks/theses') && (!method || method === 'GET')) return [{ id: 3, bull_thesis: '品牌壁垒', invalidation: '批价持续倒挂', baseline_price: 1500, check_status: 'watch' }];
+    if (url.includes('/stocks/risk-check')) return { content: '### 1. 估值风险\n终端动销承压' };
     if (url.includes('/kline')) return [{ open: 1, close: 2, low: 1, high: 2 }];
     throw new Error(`Unexpected ${url}`);
   } };
@@ -261,4 +266,8 @@ test('company research loads quote, K-line, news and financial data independentl
   assert.equal(page.data.candles.length, 1);
   assert.equal(page.data.news[0].title, '公司新闻');
   assert.equal(page.data.fundamentals.eps, 2);
+  assert.equal(page.data.bullDraft, '品牌壁垒');
+  assert.equal(page.data.thesisStatusLabel, '需重点观察');
+  await page.runColdWater();
+  assert.match(page.data.coldWaterHTML, /估值风险/);
 });

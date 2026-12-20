@@ -14,14 +14,13 @@ export function mergeQuoteRows<T extends Row>(previous: T[], incoming: T[]): T[]
 }
 
 export function quoteCurrency(quote: Quote) {
-  return quote.currency || ({ a_share: "CNY", hk_stock: "HKD", crypto: "USDT" } as Record<string, string>)[quote.market || ""] || "USD";
+  return quote.currency || ({ a_share: "CNY", hk_stock: "HKD" } as Record<string, string>)[quote.market || ""] || "USD";
 }
 
 export function quoteSourceLabel(quote: Quote) {
-  if (quote.source === "bitget") return `Bitget${quote.change_basis === "24h" || quote.product_type !== "equity" ? " · 24h" : ""}`;
-  if (quote.source === "tencent") return "腾讯 · 股票";
-  if (quote.source === "binance") return "Binance · 24h";
-  return quote.change_basis === "24h" ? "24h 行情" : "";
+  if (quote.source === "bitget") return `参考行情${quote.change_basis === "24h" || quote.product_type !== "equity" ? " · 24h" : ""}`;
+  if (quote.source === "tencent") return "公开市场 · 股票";
+  return quote.change_basis === "24h" ? "24h 参考行情" : "";
 }
 
 export function quoteTimeLabel(quote: Quote) {
@@ -36,7 +35,7 @@ export function quoteTimeLabel(quote: Quote) {
 }
 
 export function quoteStatusLabel(quote: Quote, now = Date.now()) {
-  const source = ({ bitget: "Bitget", tencent: "腾讯", binance: "Binance" } as Record<string, string>)[quote.source || ""] || "行情";
+  const source = ({ bitget: "参考行情", tencent: "公开行情" } as Record<string, string>)[quote.source || ""] || "行情";
   const time = quoteTimeLabel(quote);
   if (!time) return `${source} · ${quote.quote_stale ? "缓存，" : ""}报价时间未提供`;
   const stamp = /^\d{10,13}$/.test(quote.quote_time!) ? Number(quote.quote_time) * (quote.quote_time!.length === 10 ? 1000 : 1) : Date.parse(quote.quote_time!);
@@ -45,6 +44,6 @@ export function quoteStatusLabel(quote: Quote, now = Date.now()) {
   if (close) return `${source} · ${shortTime.slice(0, 5)} 收盘${quote.quote_stale ? " · 缓存" : ""}`;
   if (quote.quote_stale) return `${source} · ${shortTime} 缓存`;
   const recent = now - stamp <= 60000 && stamp <= now + 60000;
-  if (recent && (quote.source === "bitget" || quote.source === "binance")) return `${source} · 实时 ${shortTime.slice(-5)}`;
+  if (recent && quote.source === "bitget") return `${source} · 实时 ${shortTime.slice(-5)}`;
   return `${source} · ${shortTime} 报价`;
 }
